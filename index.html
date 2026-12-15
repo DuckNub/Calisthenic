@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>CaliLab AI — Phân Tích Khung Xương & Cơ Sinh Học Calisthenics</title>
   <link rel="stylesheet" href="css/style.css" />
-  <!-- MediaPipe Pose -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
 </head>
 <body>
@@ -14,7 +13,7 @@
       <div class="brand-logo">CL</div>
       <div>
         <h1>CaliLab <span>Biomechanics AI</span></h1>
-        <p class="subtitle">Cảm biến khung xương 33 khớp • Đo vi dao động • 0 MB lưu ảnh</p>
+        <p class="subtitle">Chấm form khắt khe từng 0.1s • Đo vi dao động • 0 MB lưu ảnh</p>
       </div>
     </div>
 
@@ -35,6 +34,22 @@
     <div class="studio-grid">
       <!-- LEFT: CAMERA + SKELETON OVERLAY -->
       <section class="card camera-card">
+        <!-- Category Quick Filter & Manual Exercise Selection -->
+        <div class="exercise-selector-bar">
+          <div class="cat-pills" id="categoryPills">
+            <button type="button" class="cat-pill active" data-cat="all">Tất cả (28 bài)</button>
+            <button type="button" class="cat-pill" data-cat="push">💪 Đẩy (Push & Planche)</button>
+            <button type="button" class="cat-pill" data-cat="pull">🔥 Kéo (Pull & Levers)</button>
+            <button type="button" class="cat-pill" data-cat="core">⚖️ Core & Thăng bằng</button>
+            <button type="button" class="cat-pill" data-cat="legs">🦵 Chân (Legs)</button>
+          </div>
+
+          <div class="exercise-picker-row">
+            <label for="exerciseSelect" class="picker-label">🎯 Chọn bài tập:</label>
+            <select id="exerciseSelect" class="select-exercise"></select>
+          </div>
+        </div>
+
         <div class="camera-toolbar">
           <div class="toolbar-group">
             <button id="btnToggleCam" class="btn btn-primary">▶ Bật Camera AI</button>
@@ -50,11 +65,6 @@
               <option value="right">➡️ Phải (90° - Xoay ngang)</option>
               <option value="left">⬅️ Trái (270° - Xoay ngang)</option>
               <option value="up">⬆️ Trên (180° - Ngược)</option>
-            </select>
-
-            <label class="inline-label" for="exerciseSelect">Bài tập:</label>
-            <select id="exerciseSelect" class="select-sm">
-              <option value="auto" selected>🤖 Tự động nhận diện (35+ bài)</option>
             </select>
           </div>
         </div>
@@ -75,10 +85,13 @@
           </div>
 
           <div class="hud-detected-skill" id="detectedSkillBanner">
-            <div class="skill-category" id="detectedCategory">SẴN SÀNG</div>
-            <div class="skill-name" id="detectedName">Đứng vào khung hình hoặc vào thế tập</div>
-            <div class="skill-sub" id="detectedSub">Hệ thống tự nhận diện lúc bắt đầu & tự chốt khi nghỉ</div>
+            <div class="skill-category" id="detectedCategory">BÀI ĐÃ CHỌN</div>
+            <div class="skill-name" id="detectedName">Handstand (Trồng chuối thẳng)</div>
+            <div class="skill-sub" id="detectedSub">Vào đúng tư thế bài đã chọn ~0.8s để bắt đầu chấm form</div>
           </div>
+
+          <!-- Real-time Fault Alert Banner -->
+          <div class="hud-live-fault hidden" id="liveFaultBanner">⚠ --</div>
 
           <!-- Live Micro-Movement & Angle Telemetry Strip -->
           <div class="hud-telemetry">
@@ -108,10 +121,10 @@
           <div class="camera-placeholder" id="cameraPlaceholder">
             <div class="placeholder-icon">🦴</div>
             <h3>Cảm Biến Khung Xương Sinh Cơ Học</h3>
-            <p>Dựng điện thoại cách 2–3m để thấy toàn thân (ưu tiên góc ngang 90° cho các skill). Bấm <b>Bật Camera AI</b> — hệ thống tự nhận diện bài tập, tự bắt đầu đếm khi vào thế và tự lưu bản ghi khung xương khi bạn nghỉ.</p>
+            <p>1. Chọn đúng nhóm <b>Đẩy / Kéo / Core / Chân</b> và bài tập ở phía trên.<br/>2. Bấm <b>Bật Camera AI</b> — hệ thống sẽ đối chiếu từng milimet & từng 0.1 giây theo đúng tiêu chuẩn khoa học của bài đó.</p>
             <div class="demo-bar">
-              <button id="btnDemoHandstand" class="btn btn-secondary btn-sm">🎬 Test Demo: Handstand (3 lần đá + vi dao động)</button>
-              <button id="btnDemoPushup" class="btn btn-secondary btn-sm">🎬 Test Demo: Push-up 20 Reps</button>
+              <button id="btnDemoHandstand" class="btn btn-secondary btn-sm">🎬 Test Demo: Handstand (Soi lỗi võng lưng giây 10)</button>
+              <button id="btnDemoPushup" class="btn btn-secondary btn-sm">🎬 Test Demo: Push-up (Soi rep nông & võng hông)</button>
               <button id="btnDemoFrontLever" class="btn btn-secondary btn-sm">🎬 Test Demo: Straddle Front Lever</button>
             </div>
           </div>
@@ -120,11 +133,11 @@
         <!-- Bottom Action Strip -->
         <div class="camera-footer">
           <div class="strictness-control">
-            <span>Độ khắt khe chấm form:</span>
+            <span>Độ khắt khe:</span>
             <select id="strictnessSelect" class="select-sm">
-              <option value="training">Tập luyện (Sai số ±10°)</option>
-              <option value="strict" selected>Khoa học / Strict (±6°)</option>
-              <option value="competition">Thi đấu (Sai số ±3°)</option>
+              <option value="training">Tập luyện (Sai số ±7°)</option>
+              <option value="strict" selected>Khoa học / Strict (±4°)</option>
+              <option value="competition">Thi đấu quốc tế (±2°)</option>
             </select>
           </div>
           <div class="footer-btns">
@@ -150,7 +163,7 @@
           <div class="card-header">
             <div>
               <h3>📋 Nhật Ký Các Set Đã Tập</h3>
-              <p class="card-sub">Mỗi set tự động lưu quỹ đạo 33 khớp (RAM) để soi lại từng milimet</p>
+              <p class="card-sub">Lưu quỹ đạo 33 khớp trên RAM • Chấm chi tiết từng giây & từng rep</p>
             </div>
             <span class="badge" id="setCountBadge">0 Set</span>
           </div>
@@ -158,7 +171,7 @@
           <div id="setListContainer" class="set-list">
             <div class="empty-state">
               Chưa có set nào được ghi nhận.<br />
-              Hãy bật camera vào tư thế tập hoặc bấm <b>Test Demo</b> để xem cách hệ thống ghi & phát lại khung xương.
+              Hãy chọn bài tập ở menu trên, bật camera vào tư thế tập hoặc bấm <b>Test Demo</b>.
             </div>
           </div>
         </div>
@@ -236,7 +249,7 @@
             <img id="bfPreviewImg" class="hidden" alt="Preview" />
             <div id="bfUploadPrompt">
               <div class="placeholder-icon">📷</div>
-              <p>Bấm chọn ảnh toàn thân / thân trên (đủ sáng) hoặc chụp trực tiếp</p>
+              <p>Bấm chọn ảnh toàn thân / thân trên (đủ sáng) để phân tích</p>
               <button type="button" id="btnPickBfPhoto" class="btn btn-secondary btn-sm">Chọn Ảnh Từ Máy</button>
             </div>
           </div>
@@ -276,20 +289,23 @@
       <div class="card-header">
         <div>
           <h3 id="replayTitle">🦴 Phát Lại Khung Xương Set #1</h3>
-          <p class="card-sub" id="replaySubtitle">Soi từng nhịp chuyển động, vi dao động trọng tâm & điểm gãy kỹ thuật</p>
+          <p class="card-sub" id="replaySubtitle">Soi từng 0.1 giây chuyển động, vi dao động trọng tâm & điểm gãy kỹ thuật</p>
         </div>
         <button id="btnCloseReplay" class="btn btn-ghost btn-sm">✕ Đóng</button>
       </div>
 
       <div class="replay-stage">
-        <canvas id="replayCanvas" width="720" height="480"></canvas>
+        <canvas id="replayCanvas" width="760" height="480"></canvas>
         <div class="replay-legend">
           <span><i class="leg-dot leg-ok"></i> Khớp chuẩn</span>
-          <span><i class="leg-dot leg-warn"></i> Dao động nhẹ</span>
+          <span><i class="leg-dot leg-warn"></i> Lệch nhẹ / Chưa khóa hết</span>
           <span><i class="leg-dot leg-fault"></i> Lỗi kỹ thuật (Tô đỏ)</span>
-          <span><i class="leg-dot leg-com"></i> Trọng tâm (CoM)</span>
+          <span><i class="leg-dot leg-com"></i> Quỹ đạo Trọng tâm (CoM)</span>
         </div>
       </div>
+
+      <!-- Visual Fault Strip across entire timeline -->
+      <div class="timeline-heatmap" id="replayHeatmap" title="Bấm vào vạch màu để nhảy tới giây đó"></div>
 
       <!-- Scrubber & Playback Controls -->
       <div class="replay-controls">
@@ -308,7 +324,6 @@
     </div>
   </div>
 
-  <!-- Modular Scripts -->
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

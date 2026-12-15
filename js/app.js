@@ -1,7 +1,9 @@
 /**
  * Main Application Orchestrator
+ * - Manual Categorized Exercise Selection (Push / Pull / Core / Legs)
+ * - Strict Frame-by-Frame Biomechanics Tracking & Interactive Skeleton Replay
  */
-import { EXERCISE_LIST } from "./exerciseLibrary.js";
+import { EXERCISE_DB, EXERCISE_LIST, CATEGORY_LABELS } from "./exerciseLibrary.js";
 import { CaliPoseEngine } from "./poseEngine.js";
 import { SkeletonReplayPlayer } from "./skeletonRecorder.js";
 import { calculateBodyMetrics } from "./bodyFat.js";
@@ -24,6 +26,7 @@ const btnSwitchCam = document.getElementById("btnSwitchCam");
 const btnMirrorCam = document.getElementById("btnMirrorCam");
 const groundSelect = document.getElementById("groundSelect");
 const exerciseSelect = document.getElementById("exerciseSelect");
+const categoryPills = document.getElementById("categoryPills");
 const strictnessSelect = document.getElementById("strictnessSelect");
 const btnManualFinishSet = document.getElementById("btnManualFinishSet");
 const btnAnalyzeSession = document.getElementById("btnAnalyzeSession");
@@ -35,6 +38,7 @@ const scaleText = document.getElementById("scaleText");
 const detectedCategory = document.getElementById("detectedCategory");
 const detectedName = document.getElementById("detectedName");
 const detectedSub = document.getElementById("detectedSub");
+const liveFaultBanner = document.getElementById("liveFaultBanner");
 const liveCounterVal = document.getElementById("liveCounterVal");
 const liveAngleVal = document.getElementById("liveAngleVal");
 const liveAlignmentVal = document.getElementById("liveAlignmentVal");
@@ -51,7 +55,7 @@ const sessionReportContent = document.getElementById("sessionReportContent");
 let stream = null;
 let pose = null;
 let isRunning = false;
-let facingMode = "environment"; // Rear camera default for tripod filming
+let facingMode = "environment";
 let mirrored = false;
 let completedSets = [];
 let currentAnthro = calculateBodyMetrics({
@@ -65,37 +69,75 @@ let currentAnthro = calculateBodyMetrics({
   hip: 94
 });
 
-// Initialize Exercise Dropdown
-EXERCISE_LIST.forEach(ex => {
-  const opt = document.createElement("option");
-  opt.value = ex.id;
-  opt.textContent = `[${ex.category}] ${ex.name}`;
-  exerciseSelect.appendChild(opt);
+// Populate Categorized Exercise Dropdown (<optgroup> by Push / Pull / Core / Legs)
+function populateExerciseSelect(filterGroup = "all", preserveId = null) {
+  const prevVal = preserveId || exerciseSelect.value || "handstand";
+  exerciseSelect.innerHTML = "";
+
+  const groupsToRender = filterGroup === "all" ? ["push", "pull", "core", "legs"] : [filterGroup];
+
+  groupsToRender.forEach(gKey => {
+    const optGroup = document.createElement("optgroup");
+    optGroup.label = CATEGORY_LABELS[gKey];
+
+    EXERCISE_LIST.filter(ex => ex.group === gKey).forEach(ex => {
+      const opt = document.createElement("option");
+      opt.value = ex.id;
+      opt.textContent = `${ex.name} (${ex.type === "static" ? "Giữ tĩnh" : "Đếm Rep"})`;
+      optGroup.appendChild(opt);
+    });
+
+    exerciseSelect.appendChild(optGroup);
+  });
+
+  // Restore previous selection if still in filtered list, otherwise select first option
+  const exists = Array.from(exerciseSelect.options).some(o => o.value === prevVal);
+  if (exists) {
+    exerciseSelect.value = prevVal;
+  } else if (exerciseSelect.options.length > 0) {
+    exerciseSelect.value = exerciseSelect.options[0].value;
+  }
+  syncSelectedExercise();
+}
+
+function syncSelectedExercise() {
+  const exId = exerciseSelect.value;
+  const ex = EXERCISE_DB[exId];
+  if (!ex) return;
+  engine.setSelectedExercise(exId);
+  detectedCategory.textContent = `ĐÃ CHỌN: ${ex.groupLabel}`;
+  detectedName.textContent = ex.name;
+  detectedSub.textContent = "Vào đúng tư thế bài này ~0.8s để bắt đầu chấm form từng 0.1s";
+}
+
+categoryPills.querySelectorAll(".cat-pill").forEach(pill => {
+  pill.addEventListener("click", () => {
+    categoryPills.querySelectorAll(".cat-pill").forEach(p => p.classList.remove("active"));
+    pill.classList.add("active");
+    populateExerciseSelect(pill.dataset.cat);
+  });
 });
 
 // Initialize Pose Engine
 const engine = new CaliPoseEngine({
   onSetStarted(ex) {
     btnManualFinishSet.disabled = false;
-    detectedCategory.textContent = `ĐANG GHI HÌNH: ${ex.category}`;
+    detectedCategory.textContent = `ĐANG CHẤM FORM: ${ex.groupLabel}`;
     detectedName.textContent = ex.name;
-    detectedSub.textContent = "Đang ghi lại quỹ đạo 33 khớp vào RAM...";
+    detectedSub.textContent = "Đang ghi khung xương & soi lỗi từng 0.1 giây...";
   },
   onTelemetry(t) {
     const dot = stateBadge.querySelector(".dot");
     dot.className = "dot " + (t.state === "ACTIVE" ? "dot-active" : t.state === "ENTERING" ? "dot-ready" : "dot-idle");
     stateText.textContent =
-      t.state === "ACTIVE" ? "ĐANG THEO DÕI SET" :
-      t.state === "ENTERING" ? "CHUẨN BỊ VÀO THẾ..." : "CHỜ VÀO TƯ THẾ";
+      t.state === "ACTIVE" ? "ĐANG CHẤM FORM (LIVE)" :
+      t.state === "ENTERING" ? "ĐÃ NHẬN THẾ • BẮT ĐẦU..." : "CHỜ VÀO TƯ THẾ BÀI CHỌN";
 
-    if (t.exercise && t.state !== "ACTIVE") {
-      detectedCategory.textContent = `NHẬN DIỆN: ${t.exercise.category}`;
-      detectedName.textContent = t.exercise.name;
-      detectedSub.textContent = "Giữ tư thế ~1 giây để tự động bắt đầu tính";
-    } else if (!t.exercise && t.state === "IDLE") {
-      detectedCategory.textContent = "SẴN SÀNG";
-      detectedName.textContent = "Đứng vào khung hình hoặc vào thế tập";
-      detectedSub.textContent = "Tự động nhận diện bài tập & tự chốt khi nghỉ";
+    if (t.liveFault && (t.state === "ACTIVE" || t.inPosture)) {
+      liveFaultBanner.textContent = `⚠ ${t.liveFault}`;
+      liveFaultBanner.classList.remove("hidden");
+    } else {
+      liveFaultBanner.classList.add("hidden");
     }
 
     liveCounterVal.textContent = t.counterText;
@@ -105,11 +147,16 @@ const engine = new CaliPoseEngine({
   },
   onSetCompleted(setSummary) {
     btnManualFinishSet.disabled = true;
+    liveFaultBanner.classList.add("hidden");
     completedSets.unshift(setSummary);
     renderSetList();
     btnAnalyzeSession.disabled = false;
+    syncSelectedExercise();
   }
 });
+
+populateExerciseSelect("all", "handstand");
+exerciseSelect.addEventListener("change", syncSelectedExercise);
 
 // Tab Navigation
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -121,7 +168,7 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
   });
 });
 
-// Ground Orientation & Device Orientation Sensor
+// Ground Orientation
 function updateGroundDirection(dir) {
   engine.groundDir = dir;
   const arrows = { down: "⬇️", right: "➡️", left: "⬅️", up: "⬆️" };
@@ -129,11 +176,8 @@ function updateGroundDirection(dir) {
 }
 
 groundSelect.addEventListener("change", () => {
-  if (groundSelect.value === "auto") {
-    detectAutoOrientation();
-  } else {
-    updateGroundDirection(groundSelect.value);
-  }
+  if (groundSelect.value === "auto") detectAutoOrientation();
+  else updateGroundDirection(groundSelect.value);
 });
 
 function detectAutoOrientation() {
@@ -146,10 +190,6 @@ function detectAutoOrientation() {
 }
 window.addEventListener("orientationchange", detectAutoOrientation);
 detectAutoOrientation();
-
-exerciseSelect.addEventListener("change", () => {
-  engine.lockedExerciseId = exerciseSelect.value;
-});
 
 strictnessSelect.addEventListener("change", () => {
   engine.strictness = strictnessSelect.value;
@@ -186,11 +226,11 @@ async function initMediaPipe() {
     locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
   });
   pose.setOptions({
-    modelComplexity: 1, // High accuracy + real-time 30-60fps
-    smoothLandmarks: false, // Handled by our One-Euro Filter bank for zero lag
+    modelComplexity: 1,
+    smoothLandmarks: false,
     enableSegmentation: false,
-    minDetectionConfidence: 0.6,
-    minTrackingConfidence: 0.6
+    minDetectionConfidence: 0.65,
+    minTrackingConfidence: 0.65
   });
   pose.onResults(onPoseResults);
 }
@@ -212,8 +252,8 @@ function onPoseResults(results) {
   ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
 
   if (!results.poseLandmarks) return;
-  const { lms, bio } = engine.processRawLandmarks(results.poseLandmarks, now);
-  drawLiveSkeleton(lms, bio);
+  const { lms, bio, status } = engine.processRawLandmarks(results.poseLandmarks, now);
+  drawLiveSkeleton(lms, bio, status);
 }
 
 const LIVE_CONNECTIONS = [
@@ -222,12 +262,17 @@ const LIVE_CONNECTIONS = [
   [23, 25], [25, 27], [24, 26], [26, 28]
 ];
 
-function drawLiveSkeleton(lms, bio) {
+function drawLiveSkeleton(lms, bio, status) {
   const W = canvasEl.width;
   const H = canvasEl.height;
 
-  ctx.strokeStyle = engine.state === "ACTIVE" ? "#10b981" : "#38bdf8";
-  ctx.lineWidth = 3.5;
+  // Live color-coding: red if current frame has a fault!
+  ctx.strokeStyle =
+    status === "fault" ? "#ef4444" :
+    status === "warn" ? "#f59e0b" :
+    engine.state === "ACTIVE" ? "#10b981" : "#38bdf8";
+
+  ctx.lineWidth = status === "fault" ? 4.5 : 3.5;
   ctx.lineCap = "round";
 
   for (const [i, j] of LIVE_CONNECTIONS) {
@@ -246,8 +291,7 @@ function drawLiveSkeleton(lms, bio) {
     ctx.fill();
   }
 
-  // Draw Center of Mass (CoM) marker
-  ctx.fillStyle = "#f59e0b";
+  ctx.fillStyle = "#38bdf8";
   ctx.beginPath();
   ctx.arc(bio.com.x * W, bio.com.y * H, 6, 0, Math.PI * 2);
   ctx.fill();
@@ -299,7 +343,7 @@ function renderSetList() {
   setListContainer.innerHTML = "";
   completedSets.forEach((s, idx) => {
     const setNum = completedSets.length - idx;
-    const scoreClass = s.score >= 8.5 ? "score-good" : s.score >= 7.0 ? "score-mid" : "score-bad";
+    const scoreClass = s.score >= 8.5 ? "score-good" : s.score >= 6.8 ? "score-mid" : "score-bad";
 
     const card = document.createElement("div");
     card.className = "set-card";
@@ -346,6 +390,7 @@ const replayScrubber = document.getElementById("replayScrubber");
 const replayTimeLabel = document.getElementById("replayTimeLabel");
 const replaySpeedSelect = document.getElementById("replaySpeedSelect");
 const replayFaultsBar = document.getElementById("replayFaultsBar");
+const replayHeatmap = document.getElementById("replayHeatmap");
 
 const replayPlayer = new SkeletonReplayPlayer(replayCanvas);
 
@@ -359,19 +404,36 @@ function openReplayModal(setItem) {
   replayScrubber.max = Math.max(0, frames.length - 1);
   replayScrubber.value = 0;
 
+  // Build interactive color-coded timeline heatmap (click any segment to jump to that exact moment)
+  replayHeatmap.innerHTML = "";
+  const bucketCount = Math.min(80, Math.max(1, frames.length));
+  const stepSize = Math.max(1, Math.floor(frames.length / bucketCount));
+  for (let i = 0; i < frames.length; i += stepSize) {
+    const f = frames[i];
+    const seg = document.createElement("div");
+    seg.className = `hm-seg hm-${f.status}`;
+    seg.title = `${f.t.toFixed(1)}s: ${f.faults[0] || "Chuẩn form"}`;
+    seg.addEventListener("click", () => {
+      replayPlayer.pause();
+      btnReplayPlayPause.textContent = "▶ Tiếp tục";
+      replayPlayer.seek(i);
+    });
+    replayHeatmap.appendChild(seg);
+  }
+
   // Build quick-jump fault buttons
   replayFaultsBar.innerHTML = "";
   const faultFrames = frames
     .map((f, i) => ({ f, i }))
-    .filter(({ f }) => f.status === "fault");
+    .filter(({ f }) => f.status === "fault" || f.status === "warn");
 
   if (faultFrames.length) {
-    const step = Math.max(1, Math.floor(faultFrames.length / 5));
-    for (let k = 0; k < faultFrames.length; k += step) {
+    const jumpStep = Math.max(1, Math.floor(faultFrames.length / 6));
+    for (let k = 0; k < faultFrames.length; k += jumpStep) {
       const { f, i } = faultFrames[k];
       const jumpBtn = document.createElement("button");
       jumpBtn.className = "btn btn-ghost btn-xs";
-      jumpBtn.textContent = `⚠ Nhảy tới lỗi ${f.t.toFixed(1)}s`;
+      jumpBtn.textContent = `⚠ Soi lỗi ${f.t.toFixed(1)}s`;
       jumpBtn.addEventListener("click", () => {
         replayPlayer.pause();
         btnReplayPlayPause.textContent = "▶ Tiếp tục";

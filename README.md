@@ -1,19 +1,11 @@
-# CaliLab Biomechanics AI — Hướng Dẫn Sử Dụng (Không Cần Biết Code)
+# CaliLab Biomechanics AI — Bản Nâng Cấp Chọn Bài Phân Nhóm & Chấm Form Khắt Khe Từng 0.1s
 
-## 1. Cấu trúc thư mục đã chia gọn
-- `index.html` — Giao diện chính (Phòng tập khung xương + Đo Body Fat).
-- `css/style.css` — Giao diện tối tối ưu cho cả điện thoại và máy tính.
-- `js/oneEuroFilter.js` — Bộ lọc chuyển động thích ứng One-Euro (chống rung khi giữ tĩnh, không trễ khi tập nhanh).
-- `js/biomechanics.js` — Tính toán trọng tâm cơ thể (Center of Mass), quy đổi từng cm theo chiều cao người dùng & trục hướng mặt đất.
-- `js/exerciseLibrary.js` — Thư viện hơn 20+ nhóm bài tập & skill Calisthenics (Handstand, Planche, Front/Back Lever, Tuck/Adv Tuck/Straddle, L-Sit, V-Sit, Muscle-up, Dip, Pull-up, Inverted Row, Pike Push-up, PPPU, Squat, Pistol Squat...).
-- `js/skeletonRecorder.js` — Bộ ghi hình khung xương trên RAM (0 MB bộ nhớ máy) & trình phát lại có tua chậm 0.25x, tô đỏ khớp lỗi và vẽ quỹ đạo vi dao động.
-- `js/poseEngine.js` — Tự động nhận diện lúc bắt đầu tập và tự động chốt set khi đứng dậy nghỉ.
-- `js/bodyFat.js` — Tính tỷ lệ mỡ, khối lượng cơ nạc và cân nặng vàng cho từng chiều cao.
-- `js/aiAnalyzer.js` — Tổng hợp báo cáo cơ sinh học (chạy sẵn Offline hoặc kết nối thêm Gemini API Key).
-
-## 2. Cách mở lên dùng ngay (10 giây, miễn phí)
-Vì trình duyệt chặn chạy file module JS nếu bấm đúp trực tiếp (`file://`), bạn chỉ cần đưa thư mục này lên web miễn phí trong 10 giây:
-1. Giải nén file `cali-biomechanics-ai.zip`.
-2. Truy cập **https://app.netlify.com/drop** (hoặc Vercel / GitHub Pages).
-3. Kéo thả nguyên thư mục `cali-biomechanics-ai` vào khung thả trên trang web.
-4. Nhận ngay đường link HTTPS mở trên điện thoại hoặc laptop để bật Camera tập luyện!
+## Điểm mới chính
+1. **Bỏ nhận diện bài tự động — Chọn bài thủ công chia 4 nhóm rõ ràng:**
+   - **💪 Nhóm Đẩy (Push & Planche):** Push-up, Diamond Push-up, PPPU, Pike Push-up, HSPU, Dip, Tuck / Adv Tuck / Straddle / Full Planche.
+   - **🔥 Nhóm Kéo (Pull & Levers):** Pull-up / Chin-up, Chest-to-Bar, Inverted Row, Bar Muscle-up, Tuck / Adv Tuck / Straddle / Full Front Lever, Back Lever.
+   - **⚖️ Nhóm Core & Thăng bằng:** Handstand, Plank, Hollow Body Hold, L-Sit, V-Sit, Hanging Leg Raise / Toes-to-Bar, Dragon Flag.
+   - **🦵 Nhóm Chân:** Bodyweight / ATG Squat, Pistol Squat.
+2. **Chấm điểm & bắt lỗi liên tục từng khung hình (0.03s) & từng 0.1 giây:**
+   - Bắt mọi lỗi nhỏ nhất: võng lưng/hông lệch dù chỉ 6–7°, xuống nông chưa đủ góc khuỷu/gối, chưa khóa thẳng tay trên đỉnh rep, chùng gối, đá chân lấy đà, hay vi dao động trọng tâm (CoM) > 2.4cm.
+   - Khung xương trực tiếp trên camera và trong trình phát lại sẽ **đổi sang màu Đỏ/Vàng ngay lập tức** tại đúng thời điểm sai form kèm thanh nhiệt (Timeline Heatmap) để bấm nhảy thẳng tới giây bị lỗi.

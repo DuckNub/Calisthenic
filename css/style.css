@@ -85,7 +85,7 @@ body {
 .select-sm:focus, input:focus, select:focus { border-color: var(--primary); }
 
 /* LAYOUT */
-.tab-panel { display: none; padding: 16px 20px; max-width: 1520px; margin: 0 auto; }
+.tab-panel { display: none; padding: 16px 20px; max-width: 1540px; margin: 0 auto; }
 .tab-panel.active { display: block; }
 
 .studio-grid {
@@ -112,6 +112,58 @@ body {
 }
 .card-header h3 { font-size: 15px; font-weight: 700; }
 .card-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+/* MANUAL EXERCISE CATEGORIZED SELECTOR */
+.exercise-selector-bar {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cat-pill {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.15s;
+}
+.cat-pill:hover { color: var(--text); border-color: var(--primary); }
+.cat-pill.active {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  border-color: var(--primary);
+}
+.exercise-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.picker-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.select-exercise {
+  flex: 1;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  border-color: var(--primary);
+}
 
 /* CAMERA STUDIO */
 .camera-toolbar {
@@ -170,6 +222,19 @@ body {
 .skill-name { font-size: 15px; font-weight: 800; color: #fff; }
 .skill-sub { font-size: 11px; color: var(--muted); }
 
+.hud-live-fault {
+  position: absolute; top: 118px; left: 10px;
+  background: rgba(239, 68, 68, 0.9);
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  z-index: 11;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.4);
+}
+
 .hud-telemetry {
   position: absolute; bottom: 10px; left: 10px; right: 110px;
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; z-index: 10;
@@ -197,7 +262,7 @@ body {
 }
 .placeholder-icon { font-size: 40px; margin-bottom: 10px; }
 .camera-placeholder h3 { font-size: 18px; margin-bottom: 8px; }
-.camera-placeholder p { font-size: 13px; color: var(--muted); max-width: 520px; margin-bottom: 16px; }
+.camera-placeholder p { font-size: 13px; color: var(--muted); max-width: 540px; margin-bottom: 16px; }
 .demo-bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 
 .camera-footer {
@@ -236,7 +301,7 @@ body {
 .score-bad { color: var(--danger); }
 
 .set-metrics { font-size: 12px; color: var(--muted); margin: 6px 0 8px; }
-.timeline-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.timeline-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; max-height: 110px; overflow-y: auto; }
 .chip {
   font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 5px;
   font-family: ui-monospace, monospace;
@@ -292,7 +357,7 @@ body {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 14px; padding: 18px; width: 100%; max-width: 480px;
 }
-.modal-replay { max-width: 820px; }
+.modal-replay { max-width: 840px; }
 .modal-desc { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
 .input-full { width: 100%; padding: 10px 12px; font-size: 13px; margin-bottom: 12px; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
@@ -312,8 +377,24 @@ body {
 .leg-fault { background: #ef4444; }
 .leg-com { background: #38bdf8; }
 
+.timeline-heatmap {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-top: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.hm-seg { flex: 1; height: 100%; transition: opacity 0.1s; }
+.hm-seg:hover { opacity: 0.75; }
+.hm-ok { background: #10b981; }
+.hm-warn { background: #f59e0b; }
+.hm-fault { background: #ef4444; }
+
 .replay-controls {
-  display: flex; align-items: center; gap: 10px; margin-top: 12px;
+  display: flex; align-items: center; gap: 10px; margin-top: 10px;
 }
 #replayScrubber { flex: 1; }
 .replay-faults-bar {

@@ -1,14 +1,14 @@
 /**
- * High-Precision Pose Engine + Auto-Start / Auto-Stop State Machine
- * - Uses MediaPipe Pose Full/Heavy model + One-Euro adaptive filtering
- * - Computes micro-sway velocity (cm) during static holds
- * - Tracks failed kick-up attempts before a successful hold (e.g., Handstand)
- * - Auto-starts when entering a valid exercise posture (1.0s hold) and auto-completes when resting (3.0s)
+ * Manual-Selection High-Precision Pose Engine
+ * - Evaluates EVERY SINGLE FRAME (0.03s) against the user-selected exercise's strict rules
+ * - Tracks rep depth, top lockout angle, continuous body line integrity, and micro-sway
+ * - Auto-starts when user enters the selected exercise's valid setup posture (0.8s)
+ * - Auto-finishes set when user leaves posture for 2.8s
  */
 
 import { SkeletonFilterBank } from "./oneEuroFilter.js";
 import { extractBiomechanics, dist2D } from "./biomechanics.js";
-import { EXERCISE_DB, classifyPose } from "./exerciseLibrary.js";
+import { EXERCISE_DB } from "./exerciseLibrary.js";
 import { SkeletonRecorder } from "./skeletonRecorder.js";
 
 export class CaliPoseEngine {
@@ -18,50 +18,69 @@ export class CaliPoseEngine {
     this.recorder = new SkeletonRecorder();
 
     this.state = "IDLE"; // IDLE | ENTERING | ACTIVE
-    this.activeExerciseId = null;
-    this.lockedExerciseId = "auto";
+    this.selectedExerciseId = "handstand";
     this.groundDir = "down";
     this.userHeightCm = 171;
     this.strictness = "strict";
 
-    // Timers & counters
+    // Timers
     this.enterStartMs = null;
     this.idleStartMs = null;
-    this.activeStartMs = null;
     this.lastFrameMs = null;
+
+    // Continuous frame stats
+    this.totalActiveFrames = 0;
+    this.okFrames = 0;
+    this.warnFrames = 0;
+    this.faultFrames = 0;
+    this.continuousFaults = new Set();
 
     // Rep tracking
     this.repPhase = "TOP"; // TOP | BOTTOM
     this.repCount = 0;
     this.repPeakFrame = null;
+    this.repMaxTopAngle = 0;
     this.repLogs = [];
 
     // Static hold & micro-sway tracking
     this.holdSeconds = 0;
     this.cleanHoldSeconds = 0;
-    this.attempts = []; // Short failed attempts < 2.2s before holding
-    this.secondBuckets = []; // Per-second quality & sway log
+    this.attempts = [];
+    this.secondBuckets = [];
     this.prevCom = null;
     this.swayWindow = [];
-    this.lastEventLabel = null;
   }
 
   getTolerance() {
-    if (this.strictness === "training") return 6;
-    if (this.strictness === "competition") return -3;
+    if (this.strictness === "training") return 4;
+    if (this.strictness === "competition") return -2;
     return 0; // strict default
+  }
+
+  setSelectedExercise(exId) {
+    if (this.state === "ACTIVE") {
+      this.finishCurrentSet();
+    }
+    this.selectedExerciseId = exId;
+    this.resetSessionCounters();
   }
 
   resetSessionCounters() {
     this.state = "IDLE";
-    this.activeExerciseId = null;
     this.enterStartMs = null;
     this.idleStartMs = null;
-    this.activeStartMs = null;
+    this.totalActiveFrames = 0;
+    this.okFrames = 0;
+    this.warnFrames = 0;
+    this.faultFrames = 0;
+    this.continuousFaults.clear();
+
     this.repPhase = "TOP";
     this.repCount = 0;
     this.repPeakFrame = null;
+    this.repMaxTopAngle = 0;
     this.repLogs = [];
+
     this.holdSeconds = 0;
     this.cleanHoldSeconds = 0;
     this.attempts = [];
@@ -86,180 +105,191 @@ export class CaliPoseEngine {
     this.prevCom = { ...bio.com };
     bio.swayCm = this.swayWindow.reduce((acc, s) => acc + s.cm, 0);
 
-    // Classify exercise (priority override prevents getting stuck in wrong skill)
-    const detectedId =
-      this.lockedExerciseId !== "auto"
-        ? this.lockedExerciseId
-        : classifyPose(bio, this.activeExerciseId);
+    const ex = EXERCISE_DB[this.selectedExerciseId];
+    if (!ex) return { lms, bio, status: "ok" };
 
     const tol = this.getTolerance();
+    const inPosture = ex.isReadyPosture(bio);
 
     // STATE MACHINE
     if (this.state === "IDLE") {
-      if (detectedId) {
+      if (inPosture) {
         this.state = "ENTERING";
-        this.activeExerciseId = detectedId;
         this.enterStartMs = nowMs;
       }
     } else if (this.state === "ENTERING") {
-      if (!detectedId) {
+      if (!inPosture) {
         this.state = "IDLE";
-        this.activeExerciseId = null;
         this.enterStartMs = null;
-      } else {
-        // Priority override if pose transitions clearly (e.g. floor setup -> Handstand)
-        this.activeExerciseId = detectedId;
-        if (nowMs - this.enterStartMs >= 850) {
-          this.state = "ACTIVE";
-          this.activeStartMs = nowMs;
-          this.idleStartMs = null;
-          this.recorder.start(nowMs);
-          if (this.cb.onSetStarted) this.cb.onSetStarted(EXERCISE_DB[this.activeExerciseId]);
-        }
+      } else if (nowMs - this.enterStartMs >= 750) {
+        this.state = "ACTIVE";
+        this.idleStartMs = null;
+        this.recorder.start(nowMs);
+        if (this.cb.onSetStarted) this.cb.onSetStarted(ex);
       }
     } else if (this.state === "ACTIVE") {
-      // Allow real-time override from floor setup to Handstand/Planche
-      if (detectedId && detectedId !== this.activeExerciseId) {
-        const currentEx = EXERCISE_DB[this.activeExerciseId];
-        const nextEx = EXERCISE_DB[detectedId];
-        if (currentEx && nextEx && currentEx.type !== nextEx.type && this.repCount === 0 && this.holdSeconds < 2.2) {
-          this.activeExerciseId = detectedId;
-        }
-      }
-
-      const ex = EXERCISE_DB[this.activeExerciseId];
-      if (!ex) return { lms, bio };
-
-      // Check if user dropped out of exercise posture
-      const isResting = !detectedId;
-      if (isResting) {
+      if (!inPosture) {
         if (!this.idleStartMs) this.idleStartMs = nowMs;
 
-        // If static hold lasted < 2.2s and dropped -> log as a failed kick-up attempt and keep waiting!
-        if (ex.type === "static" && this.holdSeconds > 0.3 && this.holdSeconds < 2.2) {
+        // If static hold lasted < 2.0s before dropping -> record failed attempt and keep listening
+        if (ex.type === "static" && this.holdSeconds > 0.3 && this.holdSeconds < 2.0) {
           this.attempts.push(+this.holdSeconds.toFixed(1));
           this.holdSeconds = 0;
           this.cleanHoldSeconds = 0;
         }
 
-        // Auto-finish set after 3.2s of resting
-        if (nowMs - this.idleStartMs >= 3200) {
+        // Auto-finish set after 2.8s out of posture
+        if (nowMs - this.idleStartMs >= 2800) {
           this.finishCurrentSet();
-          return { lms, bio };
+          return { lms, bio, status: "ok" };
         }
       } else {
         this.idleStartMs = null;
       }
 
-      // Evaluate current frame
-      let frameEval = { status: "ok", primaryVal: "--", alignVal: "--", faults: [] };
+      // CONTINUOUS EVERY-FRAME EVALUATION
+      const frameEval = ex.evaluateContinuous(bio, tol);
 
-      if (ex.type === "static" && !isResting) {
-        frameEval = ex.evaluateFrame(bio, tol);
-        // Penalize excessive micro-sway (> 4.5cm in 0.5s)
-        if (bio.swayCm > 4.5 && frameEval.status === "ok") {
+      // Micro-sway strict check on static holds (> 2.8 cm in 0.5s)
+      if (ex.type === "static" && inPosture) {
+        if (bio.swayCm > 3.8) {
+          frameEval.status = "fault";
+          frameEval.faults.push(`Mất ổn định trọng tâm (dao động ${bio.swayCm.toFixed(1)}cm)`);
+        } else if (bio.swayCm > 2.4 && frameEval.status === "ok") {
           frameEval.status = "warn";
-          frameEval.faults.push(`Dao động thăng bằng ${bio.swayCm.toFixed(1)}cm`);
+          frameEval.faults.push(`Dao động nhẹ (${bio.swayCm.toFixed(1)}cm)`);
+        }
+      }
+
+      if (inPosture) {
+        this.totalActiveFrames++;
+        if (frameEval.status === "fault") {
+          this.faultFrames++;
+          frameEval.faults.forEach(f => this.continuousFaults.add(f));
+        } else if (frameEval.status === "warn") {
+          this.warnFrames++;
+          frameEval.faults.forEach(f => this.continuousFaults.add(f));
+        } else {
+          this.okFrames++;
         }
 
-        this.holdSeconds += dt;
-        if (frameEval.status === "ok") this.cleanHoldSeconds += dt;
+        if (ex.type === "static") {
+          this.holdSeconds += dt;
+          if (frameEval.status === "ok") this.cleanHoldSeconds += dt;
 
-        const secIdx = Math.floor(this.holdSeconds);
-        if (!this.secondBuckets[secIdx]) {
-          this.secondBuckets[secIdx] = {
-            sec: secIdx + 1,
-            status: frameEval.status,
-            swayCm: +bio.swayCm.toFixed(1),
-            faults: [...frameEval.faults]
-          };
-        } else if (frameEval.status === "fault") {
-          this.secondBuckets[secIdx].status = "fault";
-          if (frameEval.faults[0]) this.secondBuckets[secIdx].faults = [frameEval.faults[0]];
-        }
-      } else if (ex.type === "rep" && !isResting) {
-        const cfg = ex.repConfig;
-        const jAngle = bio.angles[cfg.joint];
-        frameEval = {
-          status: "ok",
-          primaryVal: `${Math.round(jAngle)}° ${cfg.joint === "knee" ? "gối" : "khuỷu"}`,
-          alignVal: `${Math.round(bio.angles.bodyLine)}° trục`,
-          faults: []
-        };
+          const secIdx = Math.floor(this.holdSeconds);
+          if (!this.secondBuckets[secIdx]) {
+            this.secondBuckets[secIdx] = {
+              sec: secIdx + 1,
+              status: frameEval.status,
+              swayCm: +bio.swayCm.toFixed(1),
+              faults: [...frameEval.faults]
+            };
+          } else {
+            // Escalate second status to worst status seen in that second
+            if (frameEval.status === "fault") {
+              this.secondBuckets[secIdx].status = "fault";
+              if (frameEval.faults[0]) this.secondBuckets[secIdx].faults = [frameEval.faults[0]];
+            } else if (frameEval.status === "warn" && this.secondBuckets[secIdx].status === "ok") {
+              this.secondBuckets[secIdx].status = "warn";
+              if (frameEval.faults[0]) this.secondBuckets[secIdx].faults = [frameEval.faults[0]];
+            }
+          }
+        } else if (ex.type === "rep") {
+          const cfg = ex.repConfig;
+          const jAngle = bio.angles[cfg.joint];
+          this.repMaxTopAngle = Math.max(this.repMaxTopAngle, jAngle);
 
-        // Fast hysteresis state machine so rapid 20-rep sets are never missed
-        if (this.repPhase === "TOP") {
-          if (jAngle <= cfg.bottomAngle + 14) {
-            this.repPhase = "BOTTOM";
-            this.repPeakFrame = bio;
-          }
-        } else if (this.repPhase === "BOTTOM") {
-          // Track deepest point
-          if (this.repPeakFrame && jAngle < this.repPeakFrame.angles[cfg.joint]) {
-            this.repPeakFrame = bio;
-          }
-          if (jAngle >= cfg.topAngle - 8) {
-            this.repPhase = "TOP";
-            this.repCount++;
-            const repEval = ex.evaluateRep(this.repPeakFrame || bio, tol);
-            frameEval.status = repEval.status;
-            frameEval.faults = repEval.faults;
-            this.repLogs.push({
-              rep: this.repCount,
-              status: repEval.status,
-              peakAngle: Math.round((this.repPeakFrame || bio).angles[cfg.joint]),
-              faults: repEval.faults
-            });
-            this.repPeakFrame = null;
+          if (this.repPhase === "TOP") {
+            // User begins descending (enters rep cycle even if they do a shallow half-rep!)
+            if (jAngle <= cfg.topAngle - 22) {
+              this.repPhase = "BOTTOM";
+              this.repPeakFrame = bio;
+            }
+          } else if (this.repPhase === "BOTTOM") {
+            if (this.repPeakFrame && jAngle < this.repPeakFrame.angles[cfg.joint]) {
+              this.repPeakFrame = bio;
+            }
+            // User returns back up to top
+            if (jAngle >= cfg.topAngle - 10) {
+              this.repPhase = "TOP";
+              this.repCount++;
+              const repEval = ex.evaluateRep(this.repPeakFrame || bio, this.repMaxTopAngle, tol);
+
+              // Merge any continuous posture fault into rep result
+              const finalRepStatus =
+                frameEval.status === "fault" || repEval.status === "fault" ? "fault" :
+                frameEval.status === "warn" || repEval.status === "warn" ? "warn" : "ok";
+
+              const mergedFaults = [...repEval.faults, ...frameEval.faults];
+              frameEval.status = finalRepStatus;
+              frameEval.faults = mergedFaults;
+
+              if (finalRepStatus !== "ok" && mergedFaults[0]) {
+                this.recorder.markRecentFramesFault(14, `Rep ${this.repCount}: ${mergedFaults[0]}`, finalRepStatus);
+              }
+
+              this.repLogs.push({
+                rep: this.repCount,
+                status: finalRepStatus,
+                peakAngle: Math.round((this.repPeakFrame || bio).angles[cfg.joint]),
+                faults: mergedFaults
+              });
+              this.repPeakFrame = null;
+              this.repMaxTopAngle = jAngle;
+            }
           }
         }
       }
 
-      // Record every frame into RAM Skeleton Recorder
+      // Save every frame to RAM recorder
       this.recorder.pushFrame(nowMs, lms, bio, frameEval);
 
       if (this.cb.onTelemetry) {
         this.cb.onTelemetry({
           state: this.state,
           exercise: ex,
+          inPosture,
+          liveFault: frameEval.faults[0] || null,
+          status: frameEval.status,
           counterText: ex.type === "static" ? `${this.holdSeconds.toFixed(1)}s` : `${this.repCount} reps`,
           primaryVal: frameEval.primaryVal,
           alignVal: frameEval.alignVal,
           swayVal: `${bio.swayCm.toFixed(1)} cm`
         });
       }
+      return { lms, bio, status: frameEval.status };
     }
 
-    if (this.state !== "ACTIVE" && this.cb.onTelemetry) {
-      const previewEx = detectedId ? EXERCISE_DB[detectedId] : null;
+    // Preview telemetry while IDLE / ENTERING
+    if (this.cb.onTelemetry) {
+      const previewEval = ex.evaluateContinuous(bio, tol);
       this.cb.onTelemetry({
         state: this.state,
-        exercise: previewEx,
+        exercise: ex,
+        inPosture,
+        liveFault: inPosture ? (previewEval.faults[0] || null) : null,
+        status: previewEval.status,
         counterText: "0",
-        primaryVal: `${Math.round(bio.angles.elbow)}° tay`,
-        alignVal: `${Math.round(bio.angles.bodyLine)}° trục`,
+        primaryVal: previewEval.primaryVal,
+        alignVal: previewEval.alignVal,
         swayVal: `${bio.swayCm.toFixed(1)} cm`
       });
     }
 
-    return { lms, bio };
+    return { lms, bio, status: inPosture ? "ready" : "idle" };
   }
 
   finishCurrentSet() {
-    if (this.state !== "ACTIVE" || !this.activeExerciseId) {
+    if (this.state !== "ACTIVE") {
       this.resetSessionCounters();
       return null;
     }
 
-    const ex = EXERCISE_DB[this.activeExerciseId];
+    const ex = EXERCISE_DB[this.selectedExerciseId];
     const recording = this.recorder.exportRecording();
 
-    // Ignore accidental noise < 1.2s and 0 reps
-    if (ex.type === "rep" && this.repCount === 0 && recording.duration < 2.0) {
-      this.resetSessionCounters();
-      return null;
-    }
-    if (ex.type === "static" && this.holdSeconds < 1.2 && this.attempts.length === 0) {
+    if (recording.duration < 1.2 && this.repCount === 0 && this.attempts.length === 0) {
       this.resetSessionCounters();
       return null;
     }
@@ -276,13 +306,24 @@ export class CaliPoseEngine {
     let metricsText = "";
     let chips = [];
 
+    const totalF = Math.max(1, this.totalActiveFrames);
+    const frameQualityRatio = (this.okFrames * 1.0 + this.warnFrames * 0.55 + this.faultFrames * 0.1) / totalF;
+
     if (ex.type === "rep") {
       const okCount = this.repLogs.filter(r => r.status === "ok").length;
       const warnCount = this.repLogs.filter(r => r.status === "warn").length;
       const badCount = this.repLogs.filter(r => r.status === "fault").length;
-      const total = Math.max(1, this.repLogs.length);
-      score = Math.max(3.5, Math.min(10, ((okCount * 10 + warnCount * 7.5 + badCount * 5) / total)));
-      metricsText = `${this.repLogs.length} Reps (${okCount} chuẩn, ${warnCount} nông/lệch nhẹ, ${badCount} lỗi trục)`;
+
+      if (this.repLogs.length === 0) {
+        score = Math.max(2.0, +(frameQualityRatio * 4.5).toFixed(1));
+        metricsText = `0 Reps hoàn chỉnh (Chưa xuống đủ biên độ hoặc thoát thế sớm)`;
+        faultsSet.add("Chưa hoàn thành trọn vẹn chu kỳ lên/xuống nào của bài tập");
+      } else {
+        const repRatio = (okCount * 1.0 + warnCount * 0.6 + badCount * 0.25) / this.repLogs.length;
+        // Blend 60% rep execution + 40% continuous frame-by-frame posture discipline
+        score = Math.max(2.0, Math.min(10, (repRatio * 0.6 + frameQualityRatio * 0.4) * 10));
+        metricsText = `${this.repLogs.length} Reps (${okCount} chuẩn, ${warnCount} lệch nhẹ, ${badCount} lỗi form)`;
+      }
 
       chips = this.repLogs.map(r => {
         r.faults.forEach(f => faultsSet.add(`Rep ${r.rep}: ${f}`));
@@ -294,11 +335,10 @@ export class CaliPoseEngine {
     } else {
       const totalHold = +this.holdSeconds.toFixed(1);
       const cleanHold = +this.cleanHoldSeconds.toFixed(1);
-      const ratio = totalHold > 0 ? cleanHold / totalHold : 0;
-      score = Math.max(4.0, Math.min(10, 5 + ratio * 5));
+      score = Math.max(2.0, Math.min(10, frameQualityRatio * 10));
 
       const attemptStr = this.attempts.length ? ` • Đá thử ${this.attempts.length} lần (${this.attempts.join("s, ")}s)` : "";
-      metricsText = `Giữ ${totalHold}s (${cleanHold}s chuẩn form)${attemptStr}`;
+      metricsText = `Giữ ${totalHold}s (${cleanHold}s chuẩn tuyệt đối)${attemptStr}`;
 
       this.attempts.forEach((aSec, idx) => {
         chips.push({ label: `Thử #${idx + 1}: Rớt ${aSec}s`, type: "attempt" });
@@ -313,16 +353,19 @@ export class CaliPoseEngine {
       });
     }
 
-    const diagnosisList = Array.from(faultsSet).slice(0, 4);
+    // Include top continuous frame-by-frame faults
+    Array.from(this.continuousFaults).slice(0, 3).forEach(cf => faultsSet.add(cf));
+
+    const diagnosisList = Array.from(faultsSet).slice(0, 5);
     const diagnosis = diagnosisList.length
       ? diagnosisList.join(" • ")
-      : "Kỹ thuật rất chắc chắn, kiểm soát trọng tâm và biên độ chuẩn cơ sinh học.";
+      : "Kiểm soát xuất sắc! Toàn bộ khung hình đạt chuẩn trục cơ sinh học.";
 
     return {
       id: Date.now(),
       exerciseId: ex.id,
       exerciseName: ex.name,
-      category: ex.category,
+      category: ex.groupLabel,
       type: ex.type,
       score: +score.toFixed(1),
       metricsText,
