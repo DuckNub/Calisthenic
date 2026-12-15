@@ -1,34 +1,35 @@
 /**
- * Manual-Selection High-Precision Pose Engine
- * - Evaluates EVERY SINGLE FRAME (0.03s) against the user-selected exercise's strict rules
- * - Tracks rep depth, top lockout angle, continuous body line integrity, and micro-sway
- * - Auto-starts when user enters the selected exercise's valid setup posture (0.8s)
- * - Auto-finishes set when user leaves posture for 2.8s
+ * Floor-Aware High-Precision Pose Engine
+ * - Integrates FloorPlaneManager so every frame knows exact distance to the floor in cm
+ * - Detects if user collapses/lies on the floor mid-set and immediately flags "CHẠM SÀN"
+ * - Emits structured Real-Time Assessment Commentary entries every 0.8s or on state/fault change
  */
 
 import { SkeletonFilterBank } from "./oneEuroFilter.js";
 import { extractBiomechanics, dist2D } from "./biomechanics.js";
 import { EXERCISE_DB } from "./exerciseLibrary.js";
 import { SkeletonRecorder } from "./skeletonRecorder.js";
+import { FloorPlaneManager } from "./floorDetector.js";
 
 export class CaliPoseEngine {
   constructor(callbacks) {
     this.cb = callbacks;
     this.filterBank = new SkeletonFilterBank(33);
     this.recorder = new SkeletonRecorder();
+    this.floorManager = new FloorPlaneManager();
 
     this.state = "IDLE"; // IDLE | ENTERING | ACTIVE
-    this.selectedExerciseId = "handstand";
-    this.groundDir = "down";
+    this.selectedExerciseId = "pushup";
     this.userHeightCm = 171;
     this.strictness = "strict";
 
-    // Timers
     this.enterStartMs = null;
     this.idleStartMs = null;
     this.lastFrameMs = null;
+    this.lastCommentarySec = -1;
+    this.lastVerdictKey = "";
 
-    // Continuous frame stats
+    // Frame stats
     this.totalActiveFrames = 0;
     this.okFrames = 0;
     this.warnFrames = 0;
@@ -36,13 +37,13 @@ export class CaliPoseEngine {
     this.continuousFaults = new Set();
 
     // Rep tracking
-    this.repPhase = "TOP"; // TOP | BOTTOM
+    this.repPhase = "TOP";
     this.repCount = 0;
     this.repPeakFrame = null;
     this.repMaxTopAngle = 0;
     this.repLogs = [];
 
-    // Static hold & micro-sway tracking
+    // Static hold & sway
     this.holdSeconds = 0;
     this.cleanHoldSeconds = 0;
     this.attempts = [];
@@ -52,9 +53,9 @@ export class CaliPoseEngine {
   }
 
   getTolerance() {
-    if (this.strictness === "training") return 4;
-    if (this.strictness === "competition") return -2;
-    return 0; // strict default
+    if (this.strictness === "training") return 3;
+    if (this.strictness === "competition") return -1.5;
+    return 0;
   }
 
   setSelectedExercise(exId) {
@@ -65,10 +66,18 @@ export class CaliPoseEngine {
     this.resetSessionCounters();
   }
 
+  calibrateFloorNow(lastLandmarks) {
+    if (lastLandmarks) {
+      this.floorManager.updateFromSkeleton(lastLandmarks, true);
+    }
+  }
+
   resetSessionCounters() {
     this.state = "IDLE";
     this.enterStartMs = null;
     this.idleStartMs = null;
+    this.lastCommentarySec = -1;
+    this.lastVerdictKey = "";
     this.totalActiveFrames = 0;
     this.okFrames = 0;
     this.warnFrames = 0;
@@ -94,9 +103,13 @@ export class CaliPoseEngine {
     this.lastFrameMs = nowMs;
 
     const lms = this.filterBank.apply(rawLandmarks, nowMs / 1000);
-    const bio = extractBiomechanics(lms, this.groundDir, this.userHeightCm);
 
-    // Compute Micro-Sway (CoM displacement in cm over rolling 0.5s window)
+    // Update floor plane geometry (if auto mode and not locked)
+    this.floorManager.updateFromSkeleton(lms, false);
+
+    const bio = extractBiomechanics(lms, this.floorManager, this.userHeightCm);
+
+    // Micro-sway rolling 0.5s window
     if (this.prevCom) {
       const stepCm = dist2D(bio.com, this.prevCom) * bio.normToCm;
       this.swayWindow.push({ t: nowMs, cm: stepCm });
@@ -111,7 +124,6 @@ export class CaliPoseEngine {
     const tol = this.getTolerance();
     const inPosture = ex.isReadyPosture(bio);
 
-    // STATE MACHINE
     if (this.state === "IDLE") {
       if (inPosture) {
         this.state = "ENTERING";
@@ -121,47 +133,50 @@ export class CaliPoseEngine {
       if (!inPosture) {
         this.state = "IDLE";
         this.enterStartMs = null;
-      } else if (nowMs - this.enterStartMs >= 750) {
+      } else if (nowMs - this.enterStartMs >= 700) {
         this.state = "ACTIVE";
         this.idleStartMs = null;
         this.recorder.start(nowMs);
         if (this.cb.onSetStarted) this.cb.onSetStarted(ex);
       }
     } else if (this.state === "ACTIVE") {
+      const frameEval = ex.evaluateContinuous(bio, tol);
+
+      // Micro-sway check for static holds
+      if (ex.type === "static" && inPosture) {
+        if (bio.swayCm > 3.8) {
+          frameEval.status = "fault";
+          frameEval.verdict = "LỖI KỸ THUẬT";
+          frameEval.faults.push(`Mất ổn định trọng tâm (sway ${bio.swayCm.toFixed(1)}cm)`);
+        } else if (bio.swayCm > 2.4 && frameEval.status === "ok") {
+          frameEval.status = "warn";
+          frameEval.verdict = "TẠM ĐƯỢC";
+          frameEval.faults.push(`Dao động nhẹ (${bio.swayCm.toFixed(1)}cm)`);
+        }
+      }
+
       if (!inPosture) {
         if (!this.idleStartMs) this.idleStartMs = nowMs;
 
-        // If static hold lasted < 2.0s before dropping -> record failed attempt and keep listening
+        // If user dropped onto the floor mid-set, flag it explicitly as a floor-contact fault!
+        frameEval.status = "fault";
+        frameEval.verdict = "CHẠM SÀN / THOÁT THẾ";
+        if (!frameEval.faults.length) {
+          frameEval.faults.push(`Thân chạm sàn hoặc rời tư thế (Hông-Sàn ${Math.round(bio.floorCm.hip)}cm)`);
+        }
+
         if (ex.type === "static" && this.holdSeconds > 0.3 && this.holdSeconds < 2.0) {
           this.attempts.push(+this.holdSeconds.toFixed(1));
           this.holdSeconds = 0;
           this.cleanHoldSeconds = 0;
         }
 
-        // Auto-finish set after 2.8s out of posture
-        if (nowMs - this.idleStartMs >= 2800) {
+        if (nowMs - this.idleStartMs >= 2600) {
           this.finishCurrentSet();
           return { lms, bio, status: "ok" };
         }
       } else {
         this.idleStartMs = null;
-      }
-
-      // CONTINUOUS EVERY-FRAME EVALUATION
-      const frameEval = ex.evaluateContinuous(bio, tol);
-
-      // Micro-sway strict check on static holds (> 2.8 cm in 0.5s)
-      if (ex.type === "static" && inPosture) {
-        if (bio.swayCm > 3.8) {
-          frameEval.status = "fault";
-          frameEval.faults.push(`Mất ổn định trọng tâm (dao động ${bio.swayCm.toFixed(1)}cm)`);
-        } else if (bio.swayCm > 2.4 && frameEval.status === "ok") {
-          frameEval.status = "warn";
-          frameEval.faults.push(`Dao động nhẹ (${bio.swayCm.toFixed(1)}cm)`);
-        }
-      }
-
-      if (inPosture) {
         this.totalActiveFrames++;
         if (frameEval.status === "fault") {
           this.faultFrames++;
@@ -186,7 +201,6 @@ export class CaliPoseEngine {
               faults: [...frameEval.faults]
             };
           } else {
-            // Escalate second status to worst status seen in that second
             if (frameEval.status === "fault") {
               this.secondBuckets[secIdx].status = "fault";
               if (frameEval.faults[0]) this.secondBuckets[secIdx].faults = [frameEval.faults[0]];
@@ -201,7 +215,6 @@ export class CaliPoseEngine {
           this.repMaxTopAngle = Math.max(this.repMaxTopAngle, jAngle);
 
           if (this.repPhase === "TOP") {
-            // User begins descending (enters rep cycle even if they do a shallow half-rep!)
             if (jAngle <= cfg.topAngle - 22) {
               this.repPhase = "BOTTOM";
               this.repPeakFrame = bio;
@@ -210,19 +223,18 @@ export class CaliPoseEngine {
             if (this.repPeakFrame && jAngle < this.repPeakFrame.angles[cfg.joint]) {
               this.repPeakFrame = bio;
             }
-            // User returns back up to top
             if (jAngle >= cfg.topAngle - 10) {
               this.repPhase = "TOP";
               this.repCount++;
               const repEval = ex.evaluateRep(this.repPeakFrame || bio, this.repMaxTopAngle, tol);
 
-              // Merge any continuous posture fault into rep result
               const finalRepStatus =
                 frameEval.status === "fault" || repEval.status === "fault" ? "fault" :
                 frameEval.status === "warn" || repEval.status === "warn" ? "warn" : "ok";
 
               const mergedFaults = [...repEval.faults, ...frameEval.faults];
               frameEval.status = finalRepStatus;
+              frameEval.verdict = finalRepStatus === "ok" ? "CHUẨN FORM" : finalRepStatus === "warn" ? "TẠM ĐƯỢC" : "LỖI KỸ THUẬT";
               frameEval.faults = mergedFaults;
 
               if (finalRepStatus !== "ok" && mergedFaults[0]) {
@@ -242,37 +254,60 @@ export class CaliPoseEngine {
         }
       }
 
-      // Save every frame to RAM recorder
-      this.recorder.pushFrame(nowMs, lms, bio, frameEval);
+      this.recorder.pushFrame(nowMs, lms, bio, frameEval, this.floorManager.exportState());
+
+      // Emit Real-time Assessment Commentary every 0.8s or immediately when verdict changes
+      const elapsedSec = this.recorder.frames.length ? this.recorder.frames[this.recorder.frames.length - 1].t : 0;
+      const commentaryMsg = frameEval.faults[0] || `Trục ${Math.round(bio.angles.bodyLine)}°, cách sàn ${Math.round(bio.floorCm.hip)}cm — Ổn định`;
+      const verdictKey = `${frameEval.status}:${commentaryMsg}`;
+
+      if (elapsedSec - this.lastCommentarySec >= 0.85 || verdictKey !== this.lastVerdictKey) {
+        this.lastCommentarySec = elapsedSec;
+        this.lastVerdictKey = verdictKey;
+        const entry = {
+          t: +elapsedSec.toFixed(1),
+          status: frameEval.status,
+          verdict: frameEval.verdict,
+          message: commentaryMsg
+        };
+        this.recorder.pushCommentary(elapsedSec, frameEval.status, frameEval.verdict, commentaryMsg);
+        if (this.cb.onLiveCommentary) this.cb.onLiveCommentary(entry);
+      }
 
       if (this.cb.onTelemetry) {
         this.cb.onTelemetry({
           state: this.state,
           exercise: ex,
           inPosture,
-          liveFault: frameEval.faults[0] || null,
+          verdict: frameEval.verdict,
+          liveFault: frameEval.faults[0] || commentaryMsg,
           status: frameEval.status,
           counterText: ex.type === "static" ? `${this.holdSeconds.toFixed(1)}s` : `${this.repCount} reps`,
           primaryVal: frameEval.primaryVal,
           alignVal: frameEval.alignVal,
+          floorVal: frameEval.floorVal || `Hông ${Math.round(bio.floorCm.hip)}cm`,
           swayVal: `${bio.swayCm.toFixed(1)} cm`
         });
       }
       return { lms, bio, status: frameEval.status };
     }
 
-    // Preview telemetry while IDLE / ENTERING
+    // IDLE / ENTERING preview telemetry
     if (this.cb.onTelemetry) {
       const previewEval = ex.evaluateContinuous(bio, tol);
       this.cb.onTelemetry({
         state: this.state,
         exercise: ex,
         inPosture,
-        liveFault: inPosture ? (previewEval.faults[0] || null) : null,
-        status: previewEval.status,
+        verdict: inPosture ? "ĐÃ NHẬN THẾ" : "CHỜ TƯ THẾ",
+        liveFault: inPosture
+          ? "Giữ yên tư thế 0.7s để bắt đầu tính giờ/rep..."
+          : `Đưa cơ thể vào tư thế ${ex.name} (Hông cách sàn: ${Math.round(bio.floorCm.hip)}cm)`,
+        status: inPosture ? "ok" : "neutral",
         counterText: "0",
         primaryVal: previewEval.primaryVal,
         alignVal: previewEval.alignVal,
+        floorVal: previewEval.floorVal || `Hông ${Math.round(bio.floorCm.hip)}cm`,
         swayVal: `${bio.swayCm.toFixed(1)} cm`
       });
     }
@@ -307,7 +342,7 @@ export class CaliPoseEngine {
     let chips = [];
 
     const totalF = Math.max(1, this.totalActiveFrames);
-    const frameQualityRatio = (this.okFrames * 1.0 + this.warnFrames * 0.55 + this.faultFrames * 0.1) / totalF;
+    const frameQualityRatio = (this.okFrames * 1.0 + this.warnFrames * 0.55 + this.faultFrames * 0.08) / totalF;
 
     if (ex.type === "rep") {
       const okCount = this.repLogs.filter(r => r.status === "ok").length;
@@ -316,13 +351,12 @@ export class CaliPoseEngine {
 
       if (this.repLogs.length === 0) {
         score = Math.max(2.0, +(frameQualityRatio * 4.5).toFixed(1));
-        metricsText = `0 Reps hoàn chỉnh (Chưa xuống đủ biên độ hoặc thoát thế sớm)`;
-        faultsSet.add("Chưa hoàn thành trọn vẹn chu kỳ lên/xuống nào của bài tập");
+        metricsText = "0 Reps hoàn chỉnh (Chưa đủ biên độ hoặc chạm sàn sớm)";
+        faultsSet.add("Chưa hoàn thành chu kỳ lên/xuống hợp lệ nào");
       } else {
-        const repRatio = (okCount * 1.0 + warnCount * 0.6 + badCount * 0.25) / this.repLogs.length;
-        // Blend 60% rep execution + 40% continuous frame-by-frame posture discipline
+        const repRatio = (okCount * 1.0 + warnCount * 0.6 + badCount * 0.2) / this.repLogs.length;
         score = Math.max(2.0, Math.min(10, (repRatio * 0.6 + frameQualityRatio * 0.4) * 10));
-        metricsText = `${this.repLogs.length} Reps (${okCount} chuẩn, ${warnCount} lệch nhẹ, ${badCount} lỗi form)`;
+        metricsText = `${this.repLogs.length} Reps (${okCount} chuẩn, ${warnCount} tạm được, ${badCount} lỗi form)`;
       }
 
       chips = this.repLogs.map(r => {
@@ -337,8 +371,8 @@ export class CaliPoseEngine {
       const cleanHold = +this.cleanHoldSeconds.toFixed(1);
       score = Math.max(2.0, Math.min(10, frameQualityRatio * 10));
 
-      const attemptStr = this.attempts.length ? ` • Đá thử ${this.attempts.length} lần (${this.attempts.join("s, ")}s)` : "";
-      metricsText = `Giữ ${totalHold}s (${cleanHold}s chuẩn tuyệt đối)${attemptStr}`;
+      const attemptStr = this.attempts.length ? ` • Thử ${this.attempts.length} lần (${this.attempts.join("s, ")}s)` : "";
+      metricsText = `Giữ ${totalHold}s (${cleanHold}s chuẩn form)${attemptStr}`;
 
       this.attempts.forEach((aSec, idx) => {
         chips.push({ label: `Thử #${idx + 1}: Rớt ${aSec}s`, type: "attempt" });
@@ -353,13 +387,11 @@ export class CaliPoseEngine {
       });
     }
 
-    // Include top continuous frame-by-frame faults
     Array.from(this.continuousFaults).slice(0, 3).forEach(cf => faultsSet.add(cf));
-
     const diagnosisList = Array.from(faultsSet).slice(0, 5);
     const diagnosis = diagnosisList.length
       ? diagnosisList.join(" • ")
-      : "Kiểm soát xuất sắc! Toàn bộ khung hình đạt chuẩn trục cơ sinh học.";
+      : "Kiểm soát chuẩn xác! Duy trì khoảng cách sàn và trục cơ sinh học ổn định.";
 
     return {
       id: Date.now(),

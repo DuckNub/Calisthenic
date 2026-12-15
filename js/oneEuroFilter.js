@@ -1,11 +1,5 @@
-/**
- * One-Euro Filter (Casiez et al., CHI 2012)
- * Adaptive low-pass filter:
- * - Locks static holds (Handstand, Planche, Front Lever) with near-zero pixel jitter
- * - Tracks rapid reps (Push-up, Pull-up, Dip) with zero phase lag
- */
 export class OneEuroFilter {
-  constructor(freq = 30, minCutoff = 1.25, beta = 0.05, dCutoff = 1.0) {
+  constructor(freq = 30, minCutoff = 1.35, beta = 0.06, dCutoff = 1.0) {
     this.freq = freq;
     this.minCutoff = minCutoff;
     this.beta = beta;

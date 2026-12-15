@@ -1,9 +1,7 @@
 /**
- * Scientific Biomechanics Engine
- * - Gravity-aligned vector projection
- * - Dempster/Winter Center of Mass (CoM) calculation
- * - Anatomical pixel-to-cm calibration from user height
- * - Frame-by-frame micro-sway & joint deviation telemetry
+ * Floor-Aware Scientific Biomechanics Engine
+ * - Computes exact centimeter clearance above the oriented 2D floor plane for EVERY joint
+ * - Calculates joint angles, body line alignment, trunk pitch, shoulder lean, and Dempster CoM
  */
 
 export const LM = {
@@ -39,20 +37,6 @@ export function angle3Pt(a, b, c) {
   if (mag < 1e-6) return 180;
   const cos = Math.max(-1, Math.min(1, dot / mag));
   return (Math.acos(cos) * 180) / Math.PI;
-}
-
-export function toGravityFrame(pt, groundDir) {
-  switch (groundDir) {
-    case "right":
-      return { gx: pt.y, gy: 1 - pt.x, z: pt.z || 0 };
-    case "left":
-      return { gx: 1 - pt.y, gy: pt.x, z: pt.z || 0 };
-    case "up":
-      return { gx: 1 - pt.x, gy: pt.y, z: pt.z || 0 };
-    case "down":
-    default:
-      return { gx: pt.x, gy: 1 - pt.y, z: pt.z || 0 };
-  }
 }
 
 export function midpoint(a, b) {
@@ -122,7 +106,7 @@ export function computeCenterOfMass(lms) {
   return { x: sx / sw, y: sy / sw };
 }
 
-export function extractBiomechanics(lms, groundDir, userHeightCm = 171) {
+export function extractBiomechanics(lms, floorManager, userHeightCm = 171) {
   const dom = getDominantSide(lms);
   const midShoulder = midpoint(lms[LM.L_SHOULDER], lms[LM.R_SHOULDER]);
   const midHip = midpoint(lms[LM.L_HIP], lms[LM.R_HIP]);
@@ -130,20 +114,43 @@ export function extractBiomechanics(lms, groundDir, userHeightCm = 171) {
   const midAnkle = midpoint(lms[LM.L_ANKLE], lms[LM.R_ANKLE]);
   const midWrist = midpoint(lms[LM.L_WRIST], lms[LM.R_WRIST]);
 
-  const gShoulder = toGravityFrame(midShoulder, groundDir);
-  const gElbow = toGravityFrame(dom.elbow, groundDir);
-  const gWrist = toGravityFrame(midWrist, groundDir);
-  const gHip = toGravityFrame(midHip, groundDir);
-  const gKnee = toGravityFrame(midKnee, groundDir);
-  const gAnkle = toGravityFrame(midAnkle, groundDir);
-  const gNose = toGravityFrame(lms[LM.NOSE], groundDir);
-
+  // Anatomical scale factor (normalized units -> centimeters)
   const torsoLen = dist2D(midShoulder, midHip);
   const thighLen = dist2D(midHip, midKnee);
   const shinLen = dist2D(midKnee, midAnkle);
-  const apparentBodyLen = Math.max(0.22, torsoLen + thighLen + shinLen);
+  const apparentBodyLen = Math.max(0.20, torsoLen + thighLen + shinLen);
   const normToCm = userHeightCm / (apparentBodyLen * 1.15);
 
+  // Project joints into Floor Coordinate Frame:
+  // gy = perpendicular height above floor (normalized), gx = position along floor tangent
+  const tx = -floorManager.normal.y;
+  const ty = floorManager.normal.x;
+
+  const toFloorCoords = (pt) => ({
+    gx: (pt.x - floorManager.p1.x) * tx + (pt.y - floorManager.p1.y) * ty,
+    gy: floorManager.signedNormHeight(pt)
+  });
+
+  const fShoulder = toFloorCoords(midShoulder);
+  const fElbow = toFloorCoords(dom.elbow);
+  const fWrist = toFloorCoords(midWrist);
+  const fHip = toFloorCoords(midHip);
+  const fKnee = toFloorCoords(midKnee);
+  const fAnkle = toFloorCoords(midAnkle);
+  const fNose = toFloorCoords(lms[LM.NOSE]);
+
+  // Exact Height Above Floor in Centimeters for every key landmark!
+  const floorCm = {
+    shoulder: Math.max(0, fShoulder.gy * normToCm),
+    elbow: Math.max(0, fElbow.gy * normToCm),
+    wrist: Math.max(0, fWrist.gy * normToCm),
+    hip: Math.max(0, fHip.gy * normToCm),
+    knee: Math.max(0, fKnee.gy * normToCm),
+    ankle: Math.max(0, fAnkle.gy * normToCm),
+    nose: Math.max(0, fNose.gy * normToCm)
+  };
+
+  // Joint Angles
   const elbowAngle = angle3Pt(dom.shoulder, dom.elbow, dom.wrist);
   const shoulderAngle = angle3Pt(dom.hip, dom.shoulder, dom.elbow);
   const hipAngle = angle3Pt(dom.shoulder, dom.hip, dom.knee);
@@ -151,20 +158,18 @@ export function extractBiomechanics(lms, groundDir, userHeightCm = 171) {
   const bodyLineAngle = angle3Pt(midShoulder, midHip, midAnkle);
   const neckAngle = angle3Pt(dom.hip, dom.shoulder, dom.ear);
 
-  const ankleSpreadCm = dist2D(lms[LM.L_ANKLE], lms[LM.R_ANKLE]) * normToCm;
-  const kneeSpreadCm = dist2D(lms[LM.L_KNEE], lms[LM.R_KNEE]) * normToCm;
+  // Trunk pitch relative to floor plane (0° = parallel to floor, +90° = vertical upright, -90° = inverted handstand)
+  const dGx = fShoulder.gx - fHip.gx;
+  const dGy = fShoulder.gy - fHip.gy;
+  const trunkPitchDeg = (Math.atan2(dGy, Math.abs(dGx) + 1e-5) * 180) / Math.PI;
 
-  const dxTrunk = gShoulder.gx - gHip.gx;
-  const dyTrunk = gShoulder.gy - gHip.gy;
-  const trunkPitchDeg = (Math.atan2(dyTrunk, Math.abs(dxTrunk) + 1e-5) * 180) / Math.PI;
-
-  const shoulderLeanCm = Math.abs(gShoulder.gx - gWrist.gx) * normToCm;
+  const shoulderLeanCm = Math.abs(fShoulder.gx - fWrist.gx) * normToCm;
   const com = computeCenterOfMass(lms);
-  const gCom = toGravityFrame(com, groundDir);
 
   return {
     domSide: dom.side,
     normToCm,
+    midpoints: { shoulder: midShoulder, hip: midHip, knee: midKnee, ankle: midAnkle, wrist: midWrist },
     angles: {
       elbow: elbowAngle,
       shoulder: shoulderAngle,
@@ -175,37 +180,28 @@ export function extractBiomechanics(lms, groundDir, userHeightCm = 171) {
       neck: neckAngle
     },
     heights: {
-      shoulder: gShoulder.gy,
-      elbow: gElbow.gy,
-      wrist: gWrist.gy,
-      hip: gHip.gy,
-      knee: gKnee.gy,
-      ankle: gAnkle.gy,
-      nose: gNose.gy
+      shoulder: fShoulder.gy,
+      elbow: fElbow.gy,
+      wrist: fWrist.gy,
+      hip: fHip.gy,
+      knee: fKnee.gy,
+      ankle: fAnkle.gy,
+      nose: fNose.gy
     },
-    horiz: {
-      shoulder: gShoulder.gx,
-      wrist: gWrist.gx,
-      hip: gHip.gx,
-      ankle: gAnkle.gx
-    },
+    floorCm,
     cm: {
-      ankleSpread: ankleSpreadCm,
-      kneeSpread: kneeSpreadCm,
       shoulderLean: shoulderLeanCm,
-      shoulderAboveWrist: (gShoulder.gy - gWrist.gy) * normToCm,
-      hipSagFromLine: computeHipDeviationCm(gShoulder, gHip, gAnkle, normToCm)
+      hipSagFromLine: computeHipDeviationCm(fShoulder, fHip, fAnkle, normToCm)
     },
-    com,
-    gCom
+    com
   };
 }
 
-function computeHipDeviationCm(gS, gH, gA, normToCm) {
-  const vx = gA.gx - gS.gx;
-  const vy = gA.gy - gS.gy;
+function computeHipDeviationCm(fS, fH, fA, normToCm) {
+  const vx = fA.gx - fS.gx;
+  const vy = fA.gy - fS.gy;
   const len = Math.hypot(vx, vy);
   if (len < 1e-5) return 0;
-  const cross = vx * (gH.gy - gS.gy) - vy * (gH.gx - gS.gx);
+  const cross = vx * (fH.gy - fS.gy) - vy * (fH.gx - fS.gx);
   return (cross / len) * normToCm;
 }
