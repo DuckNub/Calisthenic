@@ -1,5 +1,11 @@
+/**
+ * One-Euro Filter (Casiez et al., CHI 2012)
+ * Adaptive low-pass filter used in motion capture & VR:
+ * - Locks static holds (Handstand, Planche, Front Lever) with near-zero jitter
+ * - Tracks explosive movements (Muscle-up, Push-up) with zero phase lag
+ */
 export class OneEuroFilter {
-  constructor(freq = 30, minCutoff = 1.35, beta = 0.06, dCutoff = 1.0) {
+  constructor(freq = 30, minCutoff = 1.2, beta = 0.04, dCutoff = 1.0) {
     this.freq = freq;
     this.minCutoff = minCutoff;
     this.beta = beta;
@@ -45,9 +51,9 @@ export class OneEuroFilter {
 export class SkeletonFilterBank {
   constructor(numLandmarks = 33) {
     this.filters = Array.from({ length: numLandmarks }, () => ({
-      x: new OneEuroFilter(30, 1.35, 0.06, 1.0),
-      y: new OneEuroFilter(30, 1.35, 0.06, 1.0),
-      z: new OneEuroFilter(30, 1.10, 0.04, 1.0)
+      x: new OneEuroFilter(30, 1.35, 0.055, 1.0),
+      y: new OneEuroFilter(30, 1.35, 0.055, 1.0),
+      z: new OneEuroFilter(30, 1.10, 0.035, 1.0)
     }));
   }
 
