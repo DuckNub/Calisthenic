@@ -1,9 +1,8 @@
 /**
  * High-Precision Pose Engine + Auto-Start / Auto-Stop State Machine
- * - Uses MediaPipe Pose Full/Heavy model + One-Euro adaptive filtering
- * - Computes micro-sway velocity (cm) during static holds
- * - Tracks failed kick-up attempts before a successful hold (e.g., Handstand)
- * - Auto-starts when entering a valid exercise posture (1.0s hold) and auto-completes when resting (3.0s)
+ * - Supports angle-based AND cm-based reps (e.g., shoulder taps, OAHS weight shift, scapular push-ups)
+ * - Supports both "dip" (high -> low -> high) and "rise" (low -> high -> low) rep cycles
+ * - Tracks failed kick-up attempts before a successful static hold
  */
 
 import { SkeletonFilterBank } from "./oneEuroFilter.js";
@@ -11,45 +10,65 @@ import { extractBiomechanics, dist2D } from "./biomechanics.js";
 import { EXERCISE_DB, classifyPose } from "./exerciseLibrary.js";
 import { SkeletonRecorder } from "./skeletonRecorder.js";
 
+function readMetric(bio, cfg) {
+  const metric = cfg.metric || (cfg.joint ? `angles.${cfg.joint}` : "angles.elbow");
+  const [bucket, key] = metric.split(".");
+  if (bucket && key && bio[bucket] && typeof bio[bucket][key] === "number") {
+    return bio[bucket][key];
+  }
+  return bio.angles.elbow;
+}
+
+function formatMetric(value, cfg) {
+  const metric = cfg.metric || (cfg.joint ? `angles.${cfg.joint}` : "angles.elbow");
+  if (metric.startsWith("cm.")) {
+    return `${Math.round(value)}cm`;
+  }
+  const labels = {
+    "angles.elbow": "khuỷu",
+    "angles.shoulder": "vai",
+    "angles.hip": "hông",
+    "angles.trunkPitch": "lưng"
+  };
+  return `${Math.round(value)}° ${labels[metric] || ""}`.trim();
+}
+
 export class CaliPoseEngine {
   constructor(callbacks) {
     this.cb = callbacks;
     this.filterBank = new SkeletonFilterBank(33);
     this.recorder = new SkeletonRecorder();
 
-    this.state = "IDLE"; // IDLE | ENTERING | ACTIVE
+    this.state = "IDLE";
     this.activeExerciseId = null;
     this.lockedExerciseId = "auto";
     this.groundDir = "down";
     this.userHeightCm = 171;
     this.strictness = "strict";
 
-    // Timers & counters
     this.enterStartMs = null;
     this.idleStartMs = null;
     this.activeStartMs = null;
     this.lastFrameMs = null;
 
-    // Rep tracking
-    this.repPhase = "TOP"; // TOP | BOTTOM
+    this.repPhase = "READY"; // READY | PEAK
     this.repCount = 0;
     this.repPeakFrame = null;
+    this.repPeakVal = null;
     this.repLogs = [];
 
-    // Static hold & micro-sway tracking
     this.holdSeconds = 0;
     this.cleanHoldSeconds = 0;
-    this.attempts = []; // Short failed attempts < 2.2s before holding
-    this.secondBuckets = []; // Per-second quality & sway log
+    this.attempts = [];
+    this.secondBuckets = [];
     this.prevCom = null;
     this.swayWindow = [];
-    this.lastEventLabel = null;
   }
 
   getTolerance() {
     if (this.strictness === "training") return 6;
     if (this.strictness === "competition") return -3;
-    return 0; // strict default
+    return 0;
   }
 
   resetSessionCounters() {
@@ -58,9 +77,10 @@ export class CaliPoseEngine {
     this.enterStartMs = null;
     this.idleStartMs = null;
     this.activeStartMs = null;
-    this.repPhase = "TOP";
+    this.repPhase = "READY";
     this.repCount = 0;
     this.repPeakFrame = null;
+    this.repPeakVal = null;
     this.repLogs = [];
     this.holdSeconds = 0;
     this.cleanHoldSeconds = 0;
@@ -77,7 +97,6 @@ export class CaliPoseEngine {
     const lms = this.filterBank.apply(rawLandmarks, nowMs / 1000);
     const bio = extractBiomechanics(lms, this.groundDir, this.userHeightCm);
 
-    // Compute Micro-Sway (CoM displacement in cm over rolling 0.5s window)
     if (this.prevCom) {
       const stepCm = dist2D(bio.com, this.prevCom) * bio.normToCm;
       this.swayWindow.push({ t: nowMs, cm: stepCm });
@@ -86,7 +105,6 @@ export class CaliPoseEngine {
     this.prevCom = { ...bio.com };
     bio.swayCm = this.swayWindow.reduce((acc, s) => acc + s.cm, 0);
 
-    // Classify exercise (priority override prevents getting stuck in wrong skill)
     const detectedId =
       this.lockedExerciseId !== "auto"
         ? this.lockedExerciseId
@@ -94,7 +112,6 @@ export class CaliPoseEngine {
 
     const tol = this.getTolerance();
 
-    // STATE MACHINE
     if (this.state === "IDLE") {
       if (detectedId) {
         this.state = "ENTERING";
@@ -107,7 +124,6 @@ export class CaliPoseEngine {
         this.activeExerciseId = null;
         this.enterStartMs = null;
       } else {
-        // Priority override if pose transitions clearly (e.g. floor setup -> Handstand)
         this.activeExerciseId = detectedId;
         if (nowMs - this.enterStartMs >= 850) {
           this.state = "ACTIVE";
@@ -118,8 +134,7 @@ export class CaliPoseEngine {
         }
       }
     } else if (this.state === "ACTIVE") {
-      // Allow real-time override from floor setup to Handstand/Planche
-      if (detectedId && detectedId !== this.activeExerciseId) {
+      if (this.lockedExerciseId === "auto" && detectedId && detectedId !== this.activeExerciseId) {
         const currentEx = EXERCISE_DB[this.activeExerciseId];
         const nextEx = EXERCISE_DB[detectedId];
         if (currentEx && nextEx && currentEx.type !== nextEx.type && this.repCount === 0 && this.holdSeconds < 2.2) {
@@ -130,19 +145,17 @@ export class CaliPoseEngine {
       const ex = EXERCISE_DB[this.activeExerciseId];
       if (!ex) return { lms, bio };
 
-      // Check if user dropped out of exercise posture
       const isResting = !detectedId;
       if (isResting) {
         if (!this.idleStartMs) this.idleStartMs = nowMs;
 
-        // If static hold lasted < 2.2s and dropped -> log as a failed kick-up attempt and keep waiting!
         if (ex.type === "static" && this.holdSeconds > 0.3 && this.holdSeconds < 2.2) {
           this.attempts.push(+this.holdSeconds.toFixed(1));
           this.holdSeconds = 0;
           this.cleanHoldSeconds = 0;
+          this.secondBuckets = [];
         }
 
-        // Auto-finish set after 3.2s of resting
         if (nowMs - this.idleStartMs >= 3200) {
           this.finishCurrentSet();
           return { lms, bio };
@@ -151,12 +164,10 @@ export class CaliPoseEngine {
         this.idleStartMs = null;
       }
 
-      // Evaluate current frame
       let frameEval = { status: "ok", primaryVal: "--", alignVal: "--", faults: [] };
 
       if (ex.type === "static" && !isResting) {
         frameEval = ex.evaluateFrame(bio, tol);
-        // Penalize excessive micro-sway (> 4.5cm in 0.5s)
         if (bio.swayCm > 4.5 && frameEval.status === "ok") {
           frameEval.status = "warn";
           frameEval.faults.push(`Dao động thăng bằng ${bio.swayCm.toFixed(1)}cm`);
@@ -179,43 +190,75 @@ export class CaliPoseEngine {
         }
       } else if (ex.type === "rep" && !isResting) {
         const cfg = ex.repConfig;
-        const jAngle = bio.angles[cfg.joint];
+        const val = readMetric(bio, cfg);
+        const mode = cfg.mode || "dip";
+
         frameEval = {
           status: "ok",
-          primaryVal: `${Math.round(jAngle)}° ${cfg.joint === "knee" ? "gối" : "khuỷu"}`,
+          primaryVal: formatMetric(val, cfg),
           alignVal: `${Math.round(bio.angles.bodyLine)}° trục`,
           faults: []
         };
 
-        // Fast hysteresis state machine so rapid 20-rep sets are never missed
-        if (this.repPhase === "TOP") {
-          if (jAngle <= cfg.bottomAngle + 14) {
-            this.repPhase = "BOTTOM";
-            this.repPeakFrame = bio;
+        if (mode === "rise") {
+          if (this.repPhase === "READY") {
+            if (val >= cfg.highThreshold) {
+              this.repPhase = "PEAK";
+              this.repPeakFrame = bio;
+              this.repPeakVal = val;
+            }
+          } else if (this.repPhase === "PEAK") {
+            if (val > this.repPeakVal) {
+              this.repPeakFrame = bio;
+              this.repPeakVal = val;
+            }
+            if (val <= cfg.lowThreshold) {
+              this.repPhase = "READY";
+              this.repCount++;
+              const repEval = ex.evaluateRep(this.repPeakFrame || bio, tol);
+              frameEval.status = repEval.status;
+              frameEval.faults = repEval.faults;
+              this.repLogs.push({
+                rep: this.repCount,
+                status: repEval.status,
+                peakLabel: formatMetric(this.repPeakVal ?? val, cfg).split(" ")[0],
+                faults: repEval.faults
+              });
+              this.repPeakFrame = null;
+              this.repPeakVal = null;
+            }
           }
-        } else if (this.repPhase === "BOTTOM") {
-          // Track deepest point
-          if (this.repPeakFrame && jAngle < this.repPeakFrame.angles[cfg.joint]) {
-            this.repPeakFrame = bio;
-          }
-          if (jAngle >= cfg.topAngle - 8) {
-            this.repPhase = "TOP";
-            this.repCount++;
-            const repEval = ex.evaluateRep(this.repPeakFrame || bio, tol);
-            frameEval.status = repEval.status;
-            frameEval.faults = repEval.faults;
-            this.repLogs.push({
-              rep: this.repCount,
-              status: repEval.status,
-              peakAngle: Math.round((this.repPeakFrame || bio).angles[cfg.joint]),
-              faults: repEval.faults
-            });
-            this.repPeakFrame = null;
+        } else {
+          if (this.repPhase === "READY") {
+            if (val <= cfg.bottomAngle + 14) {
+              this.repPhase = "PEAK";
+              this.repPeakFrame = bio;
+              this.repPeakVal = val;
+            }
+          } else if (this.repPhase === "PEAK") {
+            if (val < this.repPeakVal) {
+              this.repPeakFrame = bio;
+              this.repPeakVal = val;
+            }
+            if (val >= cfg.topAngle - 8) {
+              this.repPhase = "READY";
+              this.repCount++;
+              const repEval = ex.evaluateRep(this.repPeakFrame || bio, tol);
+              frameEval.status = repEval.status;
+              frameEval.faults = repEval.faults;
+              this.repLogs.push({
+                rep: this.repCount,
+                status: repEval.status,
+                peakLabel: `${Math.round(this.repPeakVal ?? val)}°`,
+                faults: repEval.faults
+              });
+              this.repPeakFrame = null;
+              this.repPeakVal = null;
+            }
           }
         }
       }
 
-      // Record every frame into RAM Skeleton Recorder
       this.recorder.pushFrame(nowMs, lms, bio, frameEval);
 
       if (this.cb.onTelemetry) {
@@ -254,7 +297,6 @@ export class CaliPoseEngine {
     const ex = EXERCISE_DB[this.activeExerciseId];
     const recording = this.recorder.exportRecording();
 
-    // Ignore accidental noise < 1.2s and 0 reps
     if (ex.type === "rep" && this.repCount === 0 && recording.duration < 2.0) {
       this.resetSessionCounters();
       return null;
@@ -281,13 +323,13 @@ export class CaliPoseEngine {
       const warnCount = this.repLogs.filter(r => r.status === "warn").length;
       const badCount = this.repLogs.filter(r => r.status === "fault").length;
       const total = Math.max(1, this.repLogs.length);
-      score = Math.max(3.5, Math.min(10, ((okCount * 10 + warnCount * 7.5 + badCount * 5) / total)));
-      metricsText = `${this.repLogs.length} Reps (${okCount} chuẩn, ${warnCount} nông/lệch nhẹ, ${badCount} lỗi trục)`;
+      score = Math.max(3.5, Math.min(10, (okCount * 10 + warnCount * 7.5 + badCount * 5) / total));
+      metricsText = `${this.repLogs.length} Reps (${okCount} chuẩn, ${warnCount} lệch nhẹ, ${badCount} lỗi trục)`;
 
       chips = this.repLogs.map(r => {
         r.faults.forEach(f => faultsSet.add(`Rep ${r.rep}: ${f}`));
         return {
-          label: `R${r.rep} (${r.peakAngle}°)`,
+          label: `R${r.rep} (${r.peakLabel})`,
           type: r.status === "ok" ? "ok" : r.status === "warn" ? "warn" : "bad"
         };
       });

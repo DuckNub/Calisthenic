@@ -1,42 +1,37 @@
 /**
- * Realistic Biomechanical Demo Generator
- * Creates multi-frame 33-landmark skeleton recordings so users can test
- * the Skeleton Replay Player, Micro-Sway Trail & Fault Highlighting immediately.
+ * Realistic Biomechanical Demo Generator (Handstand, Push-up, Straddle Front Lever)
  */
 
 function createBaseSkeleton(poseType, phase, swayOffset = 0) {
   const pts = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0.98 }));
 
   if (poseType === "handstand") {
-    // Inverted vertical alignment with subtle micro-sway at ankles
-    const sag = phase > 0.65 ? (phase - 0.65) * 0.16 : 0; // Back arches after 65% of hold
-    pts[15] = pts[16] = { x: 0.48, y: 0.86, visibility: 0.99 }; // Wrists on floor
-    pts[13] = pts[14] = { x: 0.48, y: 0.72, visibility: 0.99 }; // Elbows
-    pts[11] = pts[12] = { x: 0.48, y: 0.58, visibility: 0.99 }; // Shoulders
-    pts[0] = { x: 0.46, y: 0.63, visibility: 0.95 }; // Head
-    pts[23] = pts[24] = { x: 0.48 + sag, y: 0.38, visibility: 0.99 }; // Hips
-    pts[25] = pts[26] = { x: 0.48 + sag * 0.7 + swayOffset * 0.5, y: 0.24, visibility: 0.99 }; // Knees
-    pts[27] = pts[28] = { x: 0.48 + swayOffset, y: 0.11, visibility: 0.99 }; // Ankles
+    const sag = phase > 0.65 ? (phase - 0.65) * 0.16 : 0;
+    pts[15] = pts[16] = { x: 0.48, y: 0.86, visibility: 0.99 };
+    pts[13] = pts[14] = { x: 0.48, y: 0.72, visibility: 0.99 };
+    pts[11] = pts[12] = { x: 0.48, y: 0.58, visibility: 0.99 };
+    pts[0] = { x: 0.46, y: 0.63, visibility: 0.95 };
+    pts[23] = pts[24] = { x: 0.48 + sag, y: 0.38, visibility: 0.99 };
+    pts[25] = pts[26] = { x: 0.48 + sag * 0.7 + swayOffset * 0.5, y: 0.24, visibility: 0.99 };
+    pts[27] = pts[28] = { x: 0.48 + swayOffset, y: 0.11, visibility: 0.99 };
   } else if (poseType === "pushup") {
-    // Horizontal push-up motion
-    const dip = Math.sin(phase * Math.PI); // 0 -> 1 -> 0
+    const dip = Math.sin(phase * Math.PI);
     const sag = phase > 0.75 ? 0.06 : 0;
-    pts[15] = pts[16] = { x: 0.28, y: 0.75, visibility: 0.99 }; // Hands
-    pts[13] = pts[14] = { x: 0.24 - dip * 0.04, y: 0.63 + dip * 0.09, visibility: 0.99 }; // Elbows
-    pts[11] = pts[12] = { x: 0.30, y: 0.52 + dip * 0.16, visibility: 0.99 }; // Shoulders
+    pts[15] = pts[16] = { x: 0.28, y: 0.75, visibility: 0.99 };
+    pts[13] = pts[14] = { x: 0.24 - dip * 0.04, y: 0.63 + dip * 0.09, visibility: 0.99 };
+    pts[11] = pts[12] = { x: 0.30, y: 0.52 + dip * 0.16, visibility: 0.99 };
     pts[0] = { x: 0.22, y: 0.50 + dip * 0.16, visibility: 0.95 };
-    pts[23] = pts[24] = { x: 0.54, y: 0.61 + dip * 0.09 + sag, visibility: 0.99 }; // Hips
-    pts[25] = pts[26] = { x: 0.70, y: 0.68 + dip * 0.04, visibility: 0.99 }; // Knees
-    pts[27] = pts[28] = { x: 0.85, y: 0.75, visibility: 0.99 }; // Ankles
+    pts[23] = pts[24] = { x: 0.54, y: 0.61 + dip * 0.09 + sag, visibility: 0.99 };
+    pts[25] = pts[26] = { x: 0.70, y: 0.68 + dip * 0.04, visibility: 0.99 };
+    pts[27] = pts[28] = { x: 0.85, y: 0.75, visibility: 0.99 };
   } else {
-    // Straddle Front Lever hanging under bar
     const drop = phase > 0.6 ? (phase - 0.6) * 0.18 : 0;
-    pts[15] = pts[16] = { x: 0.32, y: 0.20, visibility: 0.99 }; // Hands on bar
-    pts[13] = pts[14] = { x: 0.33, y: 0.33, visibility: 0.99 }; // Straight arms
-    pts[11] = pts[12] = { x: 0.34, y: 0.46, visibility: 0.99 }; // Shoulders
+    pts[15] = pts[16] = { x: 0.32, y: 0.20, visibility: 0.99 };
+    pts[13] = pts[14] = { x: 0.33, y: 0.33, visibility: 0.99 };
+    pts[11] = pts[12] = { x: 0.34, y: 0.46, visibility: 0.99 };
     pts[0] = { x: 0.26, y: 0.45, visibility: 0.95 };
-    pts[23] = pts[24] = { x: 0.56, y: 0.47 + drop, visibility: 0.99 }; // Hips
-    pts[25] = { x: 0.72, y: 0.44 + drop * 1.2, visibility: 0.99 };
+    pts[23] = pts[24] = { x: 0.56, y: 0.47 + drop, visibility: 0.99 };
+    pts[25] = pts[26] = { x: 0.72, y: 0.44 + drop * 1.2, visibility: 0.99 };
     pts[26] = { x: 0.72, y: 0.51 + drop * 1.2, visibility: 0.99 };
     pts[27] = { x: 0.86, y: 0.42 + drop * 1.4, visibility: 0.99 };
     pts[28] = { x: 0.86, y: 0.54 + drop * 1.4, visibility: 0.99 };
@@ -83,7 +78,7 @@ export function buildDemoSet(type) {
     return {
       id: Date.now(),
       exerciseId: "handstand",
-      exerciseName: "Handstand (Trồng chuối thẳng)",
+      exerciseName: "Handstand (Trồng chuối thẳng 2 tay)",
       category: "STATIC SKILL",
       type: "static",
       score: 7.8,
@@ -140,7 +135,6 @@ export function buildDemoSet(type) {
     };
   }
 
-  // Straddle Front Lever
   const frames = [];
   const chips = [];
   for (let i = 0; i < 100; i++) {
@@ -171,7 +165,7 @@ export function buildDemoSet(type) {
     id: Date.now(),
     exerciseId: "straddle_front_lever",
     exerciseName: "Straddle Front Lever",
-    category: "FRONT LEVER PROGRESSION",
+    category: "FRONT LEVER",
     type: "static",
     score: 8.0,
     metricsText: "Giữ 10.0s (6.0s ngang chuẩn)",

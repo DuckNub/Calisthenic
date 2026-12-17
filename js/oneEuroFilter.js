@@ -1,8 +1,8 @@
 /**
  * One-Euro Filter (Casiez et al., CHI 2012)
  * Adaptive low-pass filter used in motion capture & VR:
- * - Locks static holds (Handstand, Planche, Front Lever) with near-zero jitter
- * - Tracks explosive movements (Muscle-up, Push-up) with zero phase lag
+ * - Locks static holds (Handstand, OAHS, Planche, Front Lever) with near-zero jitter
+ * - Tracks explosive movements (Muscle-up, FL Raise, Push-up) with zero phase lag
  */
 export class OneEuroFilter {
   constructor(freq = 30, minCutoff = 1.2, beta = 0.04, dCutoff = 1.0) {

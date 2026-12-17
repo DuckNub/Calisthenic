@@ -1,16 +1,13 @@
 /**
  * RAM-Only Skeleton Recorder & Interactive Replay Engine
- * - Captures 33 landmarks + biomechanical telemetry every frame (~50KB per set, 0MB disk)
- * - Draws micro-sway trails (CoM & highest extremity)
- * - Highlights faulty body segments in red during playback with exact degree/cm annotations
  */
 
 const CONNECTIONS = [
-  [11, 12], [11, 23], [12, 24], [23, 24], // Torso
-  [11, 13], [13, 15], // Left arm
-  [12, 14], [14, 16], // Right arm
-  [23, 25], [25, 27], [27, 31], // Left leg
-  [24, 26], [26, 28], [28, 32]  // Right leg
+  [11, 12], [11, 23], [12, 24], [23, 24],
+  [11, 13], [13, 15],
+  [12, 14], [14, 16],
+  [23, 25], [25, 27], [27, 31],
+  [24, 26], [26, 28], [28, 32]
 ];
 
 export class SkeletonRecorder {
@@ -27,7 +24,6 @@ export class SkeletonRecorder {
   pushFrame(timestampMs, landmarks, bio, evalResult, eventLabel = null) {
     if (this.startTime === null) this.start(timestampMs);
     const t = (timestampMs - this.startTime) / 1000;
-    // Clone lightweight coordinates
     const pts = landmarks.map(p => ({
       x: +p.x.toFixed(4),
       y: +p.y.toFixed(4),
@@ -133,7 +129,6 @@ export class SkeletonReplayPlayer {
     const H = this.canvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    // Subtle scientific grid
     ctx.strokeStyle = "rgba(38, 50, 72, 0.45)";
     ctx.lineWidth = 1;
     for (let x = 0; x < W; x += 40) {
@@ -148,7 +143,6 @@ export class SkeletonReplayPlayer {
     const f = frames[index];
     const pts = f.pts;
 
-    // 1. Draw Center of Mass (CoM) Micro-Sway Trail up to current frame
     const trailStart = Math.max(0, index - 45);
     ctx.beginPath();
     for (let i = trailStart; i <= index; i++) {
@@ -160,13 +154,11 @@ export class SkeletonReplayPlayer {
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Current CoM dot
     ctx.fillStyle = "#38bdf8";
     ctx.beginPath();
     ctx.arc(f.com.x * W, f.com.y * H, 6, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Draw Skeleton Connections (Color-coded by form status)
     const boneColor =
       f.status === "fault" ? "#ef4444" :
       f.status === "warn" ? "#f59e0b" : "#10b981";
@@ -182,7 +174,6 @@ export class SkeletonReplayPlayer {
       ctx.stroke();
     }
 
-    // 3. Draw Joints
     for (let i = 11; i <= 32; i++) {
       if (!pts[i]) continue;
       ctx.fillStyle = "#ffffff";
@@ -191,22 +182,29 @@ export class SkeletonReplayPlayer {
       ctx.fill();
     }
 
-    // 4. Biomechanical Telemetry Overlay on Replay Canvas
-    ctx.fillStyle = "rgba(11, 15, 23, 0.84)";
-    ctx.fillRect(12, 12, 270, 108);
-    ctx.fillStyle = "#93c5fd";
     ctx.font = "bold 12px monospace";
-    ctx.fillText(`THỜI GIAN: ${f.t.toFixed(2)}s  |  SWAY: ${f.swayCm} cm`, 22, 32);
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillText(`Khuỷu: ${f.angles.elbow}° | Vai: ${f.angles.shoulder}°`, 22, 54);
-    ctx.fillText(`Hông: ${f.angles.hip}° | Gối: ${f.angles.knee}° | Trục: ${f.angles.bodyLine}°`, 22, 74);
+    const statusText = f.faults && f.faults.length
+      ? `⚠ ${f.faults[0]}`
+      : "✓ Form ổn định & đúng trục cơ sinh học";
+    const line1 = `THỜI GIAN: ${f.t.toFixed(2)}s  |  SWAY: ${f.swayCm} cm`;
+    const line2 = `Khuỷu: ${f.angles.elbow}° | Vai: ${f.angles.shoulder}°`;
+    const line3 = `Hông: ${f.angles.hip}° | Gối: ${f.angles.knee}° | Trục: ${f.angles.bodyLine}°`;
 
-    if (f.faults && f.faults.length) {
-      ctx.fillStyle = "#fca5a5";
-      ctx.fillText(`⚠ ${f.faults[0]}`, 22, 98);
-    } else {
-      ctx.fillStyle = "#6ee7b7";
-      ctx.fillText("✓ Form ổn định & đúng trục cơ sinh học", 22, 98);
-    }
+    const maxW = Math.min(W - 24, Math.max(
+      270,
+      ctx.measureText(statusText).width + 24,
+      ctx.measureText(line3).width + 24
+    ));
+
+    ctx.fillStyle = "rgba(11, 15, 23, 0.86)";
+    ctx.fillRect(12, 12, maxW, 108);
+    ctx.fillStyle = "#93c5fd";
+    ctx.fillText(line1, 22, 32);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillText(line2, 22, 54);
+    ctx.fillText(line3, 22, 74);
+
+    ctx.fillStyle = f.faults && f.faults.length ? "#fca5a5" : "#6ee7b7";
+    ctx.fillText(statusText, 22, 98, maxW - 20);
   }
 }

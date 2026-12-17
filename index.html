@@ -2,30 +2,39 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>CaliLab AI — Phân Tích Khung Xương & Cơ Sinh Học Calisthenics</title>
-  <link rel="stylesheet" href="css/style.css" />
-  <!-- MediaPipe Pose -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>CaliLab AI — Cơ Sinh Học Calisthenics</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
 </head>
 <body>
+  <!-- COMPACT SINGLE-ROW TOPBAR -->
   <header class="topbar">
     <div class="brand">
       <div class="brand-logo">CL</div>
-      <div>
+      <div class="brand-text">
         <h1>CaliLab <span>Biomechanics AI</span></h1>
-        <p class="subtitle">Cảm biến khung xương 33 khớp • Đo vi dao động • 0 MB lưu ảnh</p>
+        <p class="subtitle">45 bài Skill &amp; bổ trợ • Planche • Front Lever • OAHS • 0 MB lưu ảnh</p>
       </div>
     </div>
 
     <nav class="tabs" role="tablist">
-      <button class="tab-btn active" data-tab="studio">🎥 Phòng Tập Khung Xương</button>
-      <button class="tab-btn" data-tab="bodyfat">📏 Body Fat & Chỉ Số Cơ Thể</button>
+      <button class="tab-btn active" data-tab="studio">🎥 <span class="hide-mobile">Phòng </span>Tập</button>
+      <button class="tab-btn" data-tab="bodyfat">📏 Body Fat</button>
     </nav>
 
     <div class="topbar-actions">
+      <button id="btnInstallPwa" class="btn btn-accent btn-sm hidden" title="Cài ra màn hình chính để ẩn hoàn toàn thanh địa chỉ">📲 <span class="hide-mobile">Cài App</span></button>
+      <button id="btnFullscreenTop" class="btn btn-secondary btn-icon" title="Toàn màn hình (ẩn thanh tìm kiếm trình duyệt)">⛶</button>
       <button id="btnApiModal" class="btn btn-ghost btn-sm" title="Cấu hình Gemini API Key (tùy chọn)">
-        🔑 Gemini AI: <span id="apiStatusText">Chế độ Offline</span>
+        🔑 <span class="hide-mobile">AI: </span><span id="apiStatusText" class="hide-mobile">Offline</span>
       </button>
     </div>
   </header>
@@ -33,29 +42,18 @@
   <!-- TAB 1: BIOMECHANICS CAMERA & SKELETON REPLAY -->
   <main id="tab-studio" class="tab-panel active">
     <div class="studio-grid">
-      <!-- LEFT: CAMERA + SKELETON OVERLAY -->
       <section class="card camera-card">
+        <!-- SLIM 1-ROW TOOLBAR -->
         <div class="camera-toolbar">
           <div class="toolbar-group">
-            <button id="btnToggleCam" class="btn btn-primary">▶ Bật Camera AI</button>
-            <button id="btnSwitchCam" class="btn btn-secondary" disabled>🔄 Cam Trước/Sau</button>
-            <button id="btnMirrorCam" class="btn btn-secondary">🪞 Lật Gương</button>
+            <button id="btnToggleCam" class="btn btn-primary btn-sm">▶ Bật Cam</button>
+            <button id="btnSwitchCam" class="btn btn-secondary btn-sm" disabled>🔄 Cam</button>
+            <button id="btnMirrorCam" class="btn btn-secondary btn-sm">🪞 Lật</button>
           </div>
-
           <div class="toolbar-group">
-            <label class="inline-label" for="groundSelect">Hướng mặt đất:</label>
-            <select id="groundSelect" class="select-sm">
-              <option value="auto" selected>🧭 Tự động (Cảm biến)</option>
-              <option value="down">⬇️ Dưới (0° - Dọc chuẩn)</option>
-              <option value="right">➡️ Phải (90° - Xoay ngang)</option>
-              <option value="left">⬅️ Trái (270° - Xoay ngang)</option>
-              <option value="up">⬆️ Trên (180° - Ngược)</option>
-            </select>
-
-            <label class="inline-label" for="exerciseSelect">Bài tập:</label>
-            <select id="exerciseSelect" class="select-sm">
-              <option value="auto" selected>🤖 Tự động nhận diện (35+ bài)</option>
-            </select>
+            <button id="quickExerciseChip" class="btn btn-secondary btn-sm quick-ex-btn">🤖 Tự động ▾</button>
+            <button id="btnOpenDrawer" class="btn btn-secondary btn-sm">⚙ Chỉnh</button>
+            <button id="btnFullscreenCam" class="btn btn-secondary btn-sm">⛶ Full</button>
           </div>
         </div>
 
@@ -63,102 +61,95 @@
           <video id="videoInput" playsinline muted></video>
           <canvas id="skeletonCanvas"></canvas>
 
-          <!-- HUD Overlays -->
-          <div class="hud-top">
+          <!-- Live HUD Overlays (hidden when camera OFF) -->
+          <div class="hud-top hud-layer">
             <div class="hud-pill" id="stateBadge">
               <span class="dot dot-idle"></span>
-              <span id="stateText">CHỜ VÀO TƯ THẾ</span>
+              <span id="stateText">CHỜ TƯ THẾ</span>
             </div>
             <div class="hud-pill hud-mono">
-              <span id="fpsText">0 FPS</span> • <span id="scaleText">Tỷ lệ: 171cm</span>
+              <span id="fpsText">0 FPS</span> • <span id="scaleText">171cm</span>
             </div>
           </div>
 
-          <div class="hud-detected-skill" id="detectedSkillBanner">
+          <div class="hud-detected-skill hud-layer" id="detectedSkillBanner">
             <div class="skill-category" id="detectedCategory">SẴN SÀNG</div>
-            <div class="skill-name" id="detectedName">Đứng vào khung hình hoặc vào thế tập</div>
-            <div class="skill-sub" id="detectedSub">Hệ thống tự nhận diện lúc bắt đầu & tự chốt khi nghỉ</div>
+            <div class="skill-name" id="detectedName">Vào tư thế tập bất kỳ</div>
+            <div class="skill-sub" id="detectedSub">Tự nhận diện &amp; tự chốt khi nghỉ</div>
           </div>
 
-          <!-- Live Micro-Movement & Angle Telemetry Strip -->
-          <div class="hud-telemetry">
+          <div class="hud-telemetry hud-layer">
             <div class="tele-box">
-              <span class="tele-label">Nhịp / Thời gian</span>
+              <span class="tele-label">Nhịp / Giây</span>
               <strong class="tele-val" id="liveCounterVal">0</strong>
             </div>
             <div class="tele-box">
-              <span class="tele-label">Góc chính / Đổ vai</span>
+              <span class="tele-label">Góc / Lean</span>
               <strong class="tele-val" id="liveAngleVal">--°</strong>
             </div>
             <div class="tele-box">
-              <span class="tele-label">Trục lưng / Hông</span>
+              <span class="tele-label">Trục / Tay</span>
               <strong class="tele-val" id="liveAlignmentVal">--°</strong>
             </div>
             <div class="tele-box">
-              <span class="tele-label">Vi dao động (Sway)</span>
+              <span class="tele-label">Dao động</span>
               <strong class="tele-val" id="liveSwayVal">0.0 cm</strong>
             </div>
           </div>
 
-          <!-- Ground Direction Indicator -->
-          <div class="ground-indicator" id="groundIndicator">
-            <span id="groundArrow">⬇️</span> MẶT ĐẤT
+          <div class="ground-indicator hud-layer" id="groundIndicator">
+            <span id="groundArrow">⬇️</span> ĐẤT
           </div>
 
+          <!-- Clean Placeholder (no ghost text behind) -->
           <div class="camera-placeholder" id="cameraPlaceholder">
             <div class="placeholder-icon">🦴</div>
-            <h3>Cảm Biến Khung Xương Sinh Cơ Học</h3>
-            <p>Dựng điện thoại cách 2–3m để thấy toàn thân (ưu tiên góc ngang 90° cho các skill). Bấm <b>Bật Camera AI</b> — hệ thống tự nhận diện bài tập, tự bắt đầu đếm khi vào thế và tự lưu bản ghi khung xương khi bạn nghỉ.</p>
+            <h3>CaliLab — Cảm Biến Khung Xương 33 Khớp</h3>
+            <p>Dựng điện thoại cách 2–3m thấy toàn thân. Bấm <b>⛶ Full</b> để ẩn thanh tìm kiếm trình duyệt khi tập.</p>
+            <div class="placeholder-cta">
+              <button id="btnToggleCamInline" class="btn btn-primary btn-sm">▶ Bật Camera AI</button>
+            </div>
             <div class="demo-bar">
-              <button id="btnDemoHandstand" class="btn btn-secondary btn-sm">🎬 Test Demo: Handstand (3 lần đá + vi dao động)</button>
-              <button id="btnDemoPushup" class="btn btn-secondary btn-sm">🎬 Test Demo: Push-up 20 Reps</button>
-              <button id="btnDemoFrontLever" class="btn btn-secondary btn-sm">🎬 Test Demo: Straddle Front Lever</button>
+              <button id="btnDemoHandstand" class="btn btn-secondary btn-xs">🎬 Demo Handstand</button>
+              <button id="btnDemoPushup" class="btn btn-secondary btn-xs">🎬 Demo Push-up</button>
+              <button id="btnDemoFrontLever" class="btn btn-secondary btn-xs">🎬 Demo Straddle FL</button>
             </div>
           </div>
         </div>
 
-        <!-- Bottom Action Strip -->
+        <!-- Desktop Footer (on mobile, actions live inside drawer for compact view) -->
         <div class="camera-footer">
-          <div class="strictness-control">
-            <span>Độ khắt khe chấm form:</span>
-            <select id="strictnessSelect" class="select-sm">
-              <option value="training">Tập luyện (Sai số ±10°)</option>
-              <option value="strict" selected>Khoa học / Strict (±6°)</option>
-              <option value="competition">Thi đấu (Sai số ±3°)</option>
-            </select>
-          </div>
+          <span class="hint-inline">💡 Bấm <b>⚙ Chỉnh</b> để lọc bài Planche / Front Lever / OAHS, hướng mặt đất &amp; độ khắt khe.</span>
           <div class="footer-btns">
-            <button id="btnManualFinishSet" class="btn btn-secondary btn-sm" disabled>⏹ Chốt Set Ngay</button>
-            <button id="btnAnalyzeSession" class="btn btn-accent btn-sm" disabled>🧠 Tổng Hợp Đánh Giá Cả Buổi</button>
+            <button id="btnManualFinishSet" class="btn btn-secondary btn-sm" disabled>⏹ Chốt Set</button>
+            <button id="btnAnalyzeSession" class="btn btn-accent btn-sm" disabled>🧠 Đánh Giá Buổi Tập</button>
           </div>
         </div>
       </section>
 
-      <!-- RIGHT: SESSION LOG + SKELETON REPLAY + AI REPORT -->
+      <!-- RIGHT: SESSION LOG + AI REPORT -->
       <section class="sidebar-col">
-        <!-- Session Summary Report (Hidden until generated) -->
         <div class="card report-card hidden" id="sessionReportCard">
           <div class="card-header">
-            <h3>📊 Báo Cáo Cơ Sinh Học Tổng Hợp</h3>
+            <h3>📊 Báo Cáo Cơ Sinh Học</h3>
             <button id="btnCloseReport" class="btn btn-ghost btn-xs">✕</button>
           </div>
           <div id="sessionReportContent" class="report-body"></div>
         </div>
 
-        <!-- Set History List -->
         <div class="card history-card">
           <div class="card-header">
             <div>
-              <h3>📋 Nhật Ký Các Set Đã Tập</h3>
-              <p class="card-sub">Mỗi set tự động lưu quỹ đạo 33 khớp (RAM) để soi lại từng milimet</p>
+              <h3>📋 Nhật Ký Set Đã Tập</h3>
+              <p class="card-sub">Lưu quỹ đạo 33 khớp trên RAM để soi chậm từng milimet</p>
             </div>
             <span class="badge" id="setCountBadge">0 Set</span>
           </div>
 
           <div id="setListContainer" class="set-list">
             <div class="empty-state">
-              Chưa có set nào được ghi nhận.<br />
-              Hãy bật camera vào tư thế tập hoặc bấm <b>Test Demo</b> để xem cách hệ thống ghi & phát lại khung xương.
+              Chưa có set nào.<br />
+              Bật camera vào thế tập hoặc bấm <b>Demo</b> để xem trình phát lại khung xương.
             </div>
           </div>
         </div>
@@ -166,14 +157,14 @@
     </div>
   </main>
 
-  <!-- TAB 2: UNIVERSAL BODY FAT & ANTHROPOMETRY -->
+  <!-- TAB 2: BODY FAT & ANTHROPOMETRY -->
   <main id="tab-bodyfat" class="tab-panel">
     <div class="bf-grid">
       <section class="card">
         <div class="card-header">
           <div>
-            <h3>📏 Hồ Sơ Nhân Trắc Học (Dùng Chung Cho Mọi Người)</h3>
-            <p class="card-sub">Dữ liệu chiều cao & cân nặng tự động hiệu chuẩn thước đo cm và trọng tâm (CoM) trên camera</p>
+            <h3>📏 Hồ Sơ Nhân Trắc Học</h3>
+            <p class="card-sub">Chiều cao tự hiệu chuẩn thước đo cm &amp; trọng tâm (CoM) trên camera</p>
           </div>
         </div>
 
@@ -202,7 +193,7 @@
             <input type="number" id="inputTargetWeight" value="65" min="30" max="200" step="0.1" />
           </div>
           <div class="form-group">
-            <label for="inputNeck">Vòng cổ (cm - đo dưới yết hầu)</label>
+            <label for="inputNeck">Vòng cổ (cm)</label>
             <input type="number" id="inputNeck" value="37" min="25" max="60" step="0.5" />
           </div>
           <div class="form-group">
@@ -215,7 +206,7 @@
           </div>
 
           <div class="form-actions full-span">
-            <button type="submit" class="btn btn-primary">⚡ Tính Chỉ Số & Hiệu Chuẩn Camera</button>
+            <button type="submit" class="btn btn-primary" style="width:100%">⚡ Tính Chỉ Số &amp; Đồng Bộ Camera</button>
           </div>
         </form>
 
@@ -225,8 +216,8 @@
       <section class="card">
         <div class="card-header">
           <div>
-            <h3>📸 Ước Tính Tỷ Lệ Mỡ & Tỷ Lệ Cơ Bắp Qua Ảnh</h3>
-            <p class="card-sub">Ảnh chỉ xử lý tạm trên RAM để phân tích, không lưu trữ lâu dài</p>
+            <h3>📸 Ước Tính Tỷ Lệ Mỡ Qua Ảnh</h3>
+            <p class="card-sub">Ảnh chỉ xử lý tạm trên RAM, không lưu trữ</p>
           </div>
         </div>
 
@@ -236,13 +227,13 @@
             <img id="bfPreviewImg" class="hidden" alt="Preview" />
             <div id="bfUploadPrompt">
               <div class="placeholder-icon">📷</div>
-              <p>Bấm chọn ảnh toàn thân / thân trên (đủ sáng) hoặc chụp trực tiếp</p>
+              <p style="font-size:12.5px;color:var(--muted);margin:8px 0 12px">Chọn ảnh toàn thân / thân trên đủ sáng</p>
               <button type="button" id="btnPickBfPhoto" class="btn btn-secondary btn-sm">Chọn Ảnh Từ Máy</button>
             </div>
           </div>
 
           <div class="photo-actions">
-            <button id="btnAnalyzeBfPhoto" class="btn btn-accent" disabled>🤖 Phân Tích Body Fat & Đòn Bẩy Skill</button>
+            <button id="btnAnalyzeBfPhoto" class="btn btn-accent" style="width:100%" disabled>🤖 Phân Tích Body Fat &amp; Đòn Bẩy</button>
           </div>
 
           <div id="bfPhotoResult" class="report-body"></div>
@@ -250,6 +241,55 @@
       </section>
     </div>
   </main>
+
+  <!-- SLIDE-OVER CONTROL & SORTED EXERCISE DRAWER (Thumb-friendly on mobile!) -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="control-drawer" id="controlDrawer" aria-label="Điều chỉnh và chọn bài tập">
+    <div class="drawer-header">
+      <h3>⚙ Điều Chỉnh &amp; Chọn Bài Tập</h3>
+      <button id="btnCloseDrawer" class="btn btn-ghost btn-sm">✕ Xong</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <span class="drawer-label">Hướng mặt đất</span>
+        <div class="segment-group" id="groundSegmentGroup">
+          <button type="button" class="seg-btn active" data-val="auto">🧭 Auto</button>
+          <button type="button" class="seg-btn" data-val="down">⬇️ Dưới</button>
+          <button type="button" class="seg-btn" data-val="right">➡️ Phải</button>
+          <button type="button" class="seg-btn" data-val="left">⬅️ Trái</button>
+          <button type="button" class="seg-btn" data-val="up">⬆️ Trên</button>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <span class="drawer-label">Độ khắt khe chấm form</span>
+        <div class="segment-group" id="strictnessSegmentGroup">
+          <button type="button" class="seg-btn" data-val="training">Tập luyện (±10°)</button>
+          <button type="button" class="seg-btn active" data-val="strict">Strict (±6°)</button>
+          <button type="button" class="seg-btn" data-val="competition">Thi đấu (±3°)</button>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <button id="btnDrawerFinishSet" class="btn btn-accent" style="width:100%" disabled>⏹ Chốt Set Đang Tập Ngay</button>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-label-row">
+          <span class="drawer-label">Nhóm Skill &amp; Bổ Trợ</span>
+          <select id="sortSelect" class="select-sm" aria-label="Sắp xếp bài tập">
+            <option value="level" selected>Sắp xếp: Nhóm &amp; Độ khó</option>
+            <option value="type_static">Tĩnh (Hold) trước</option>
+            <option value="type_rep">Động (Rep/Kéo) trước</option>
+            <option value="az">Tên A → Z</option>
+          </select>
+        </div>
+        <div class="category-chips" id="categoryChips"></div>
+        <div class="exercise-grid" id="exerciseGrid"></div>
+      </div>
+    </div>
+  </aside>
 
   <!-- MODAL: GEMINI API KEY -->
   <div class="modal hidden" id="apiModal">
@@ -259,13 +299,13 @@
         <button id="btnCloseApiModal" class="btn btn-ghost btn-xs">✕</button>
       </div>
       <p class="modal-desc">
-        Web đã tích hợp sẵn <b>Bộ máy Cơ Sinh Học Offline</b> chấm chính xác từng độ và từng cm mà không cần API Key.
-        Nếu bạn muốn AI nhận xét sâu như HLV chuyên nghiệp và phân tích ảnh Body Fat, hãy dán Gemini API Key miễn phí vào đây (chỉ lưu tạm trong phiên trình duyệt):
+        Web đã có sẵn <b>Bộ máy Cơ Sinh Học Offline</b> chấm góc độ &amp; cm không cần Key.
+        Dán Gemini API Key để mở nhận xét sâu &amp; quét ảnh Body Fat (chỉ lưu tạm trong phiên trình duyệt):
       </p>
       <input type="password" id="geminiKeyInput" class="input-full" placeholder="AIzaSy..." />
       <div class="modal-footer">
         <button id="btnClearApiKey" class="btn btn-ghost btn-sm">Xóa Key</button>
-        <button id="btnSaveApiKey" class="btn btn-primary btn-sm">Lưu & Kích Hoạt</button>
+        <button id="btnSaveApiKey" class="btn btn-primary btn-sm">Lưu &amp; Kích Hoạt</button>
       </div>
     </div>
   </div>
@@ -275,8 +315,8 @@
     <div class="modal-card modal-replay">
       <div class="card-header">
         <div>
-          <h3 id="replayTitle">🦴 Phát Lại Khung Xương Set #1</h3>
-          <p class="card-sub" id="replaySubtitle">Soi từng nhịp chuyển động, vi dao động trọng tâm & điểm gãy kỹ thuật</p>
+          <h3 id="replayTitle">🦴 Phát Lại Khung Xương</h3>
+          <p class="card-sub" id="replaySubtitle">Soi chậm vi dao động &amp; điểm lỗi</p>
         </div>
         <button id="btnCloseReplay" class="btn btn-ghost btn-sm">✕ Đóng</button>
       </div>
@@ -284,31 +324,28 @@
       <div class="replay-stage">
         <canvas id="replayCanvas" width="720" height="480"></canvas>
         <div class="replay-legend">
-          <span><i class="leg-dot leg-ok"></i> Khớp chuẩn</span>
-          <span><i class="leg-dot leg-warn"></i> Dao động nhẹ</span>
-          <span><i class="leg-dot leg-fault"></i> Lỗi kỹ thuật (Tô đỏ)</span>
-          <span><i class="leg-dot leg-com"></i> Trọng tâm (CoM)</span>
+          <span><i class="leg-dot leg-ok"></i> Chuẩn</span>
+          <span><i class="leg-dot leg-warn"></i> Nhẹ</span>
+          <span><i class="leg-dot leg-fault"></i> Lỗi (Đỏ)</span>
+          <span><i class="leg-dot leg-com"></i> Trọng tâm</span>
         </div>
       </div>
 
-      <!-- Scrubber & Playback Controls -->
       <div class="replay-controls">
         <button id="btnReplayPlayPause" class="btn btn-primary btn-sm">⏸ Tạm dừng</button>
         <input type="range" id="replayScrubber" min="0" max="100" value="0" />
         <span class="hud-mono" id="replayTimeLabel">0.0s / 0.0s</span>
         <select id="replaySpeedSelect" class="select-sm">
-          <option value="0.25">0.25x (Siêu chậm)</option>
-          <option value="0.5" selected>0.5x (Soi form)</option>
-          <option value="1">1.0x (Tốc độ thật)</option>
+          <option value="0.25">0.25x</option>
+          <option value="0.5" selected>0.5x</option>
+          <option value="1">1.0x</option>
         </select>
       </div>
 
-      <!-- Fault Markers Strip -->
       <div class="replay-faults-bar" id="replayFaultsBar"></div>
     </div>
   </div>
 
-  <!-- Modular Scripts -->
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>
